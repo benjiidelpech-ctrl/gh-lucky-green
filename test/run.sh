@@ -39,7 +39,9 @@ for dir in test/cases/*/; do
       if [ "${got_out#\{}" != "$got_out" ]; then
         nsrc=$(printf '%s\n' "$got_out" | jq '.sources | length' 2>/dev/null || echo "?")
       else
-        nsrc=$(printf '%s\n' "$got_out" | grep -c '^  source  ' || true)
+        # shellcheck disable=SC2086
+        src_out=$(env FAKE_GH_DIR="$PWD/$dir" FAKE_GH_LOG=/dev/null ${envs[@]+"${envs[@]}"} ./gh-lucky-green $args --sources 2>&1)
+        nsrc=$(printf '%s\n' "$src_out" | grep -c '^  source  ' || true)
       fi
       if [ "$nsrc" = "$ncalls" ]; then
         echo "PASS $name:sources ($ncalls calls)"
@@ -51,6 +53,7 @@ for dir in test/cases/*/; do
       kd=$(mktemp -d)
       jflag=""
       case " $args " in *" --json "*) jflag="--json" ;; esac
+      case " $args " in *" --sources "*) jflag="$jflag --sources" ;; esac
       # shellcheck disable=SC2086
       kept_out=$(env FAKE_GH_DIR="$PWD/$dir" FAKE_GH_LOG=/dev/null ${envs[@]+"${envs[@]}"} ./gh-lucky-green $args --keep "$kd" 2>&1)
       kept_rc=$?
@@ -68,6 +71,26 @@ for dir in test/cases/*/; do
       fi ;;
   esac
 done
+
+# A saved run that was altered must be refused, not replayed.
+tamper() { # tamper NAME EXPECTED_MESSAGE SED_EXPRESSION
+  n=$((n + 1))
+  td=$(mktemp -d)
+  env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG=/dev/null ./gh-lucky-green -R o/r --keep "$td" >/dev/null 2>&1
+  sed -e "$3" "$td/calls.tsv" >"$td/calls.new" && mv "$td/calls.new" "$td/calls.tsv"
+  t_out=$(env FAKE_GH_DIR=/nonexistent ./gh-lucky-green --from-data "$td" 2>&1)
+  t_rc=$?
+  rm -rf "$td"
+  if [ "$t_rc" = 2 ] && [ "$t_out" = "$2" ]; then
+    echo "PASS replay:$1"
+  else
+    failed=$((failed + 1))
+    echo "FAIL replay:$1 (rc want=2 got=$t_rc)"
+    printf '%s\n' "$t_out" | sed 's/^/    /' | head -5
+  fi
+}
+tamper altered_path "gh-lucky-green: replay data differs at call 3: saved repos/o/r/actions/runs/999/attempts/1/jobs?per_page=100, needed repos/o/r/actions/runs/101/attempts/1/jobs?per_page=100" '3s#runs/101#runs/999#'
+tamper truncated "gh-lucky-green: replay data ends after 2 calls, the run needs more" '3,$d'
 
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no test case found" >&2

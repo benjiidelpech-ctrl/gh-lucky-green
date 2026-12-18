@@ -1,9 +1,6 @@
 gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NONE FOUND
 sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
 green only after a rerun: 1 of 1 inspected
   basis     inspected 1 rerun run(s) (20): in none did a job fail at one attempt and pass at its last attempt
-  source    GET rate_limit -> 200
-  source    GET repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=1 -> 200
-  source    GET repos/o/r/actions/runs/20/attempts/1/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/20/attempts/2/jobs?per_page=100 -> 200
-verdict: NONE FOUND
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

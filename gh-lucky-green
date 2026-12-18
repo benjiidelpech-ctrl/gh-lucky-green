@@ -7,7 +7,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.2"
+VERSION="0.1.3"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -15,8 +15,8 @@ MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1
 usage() {
   cat <<'EOF'
 Usage: gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE]
-                      [--max-requests N] [--json] [--keep DIR]
-       gh lucky-green --from-data DIR [--json]
+                      [--max-requests N] [--json] [--sources] [--keep DIR]
+       gh lucky-green --from-data DIR [--json] [--sources]
 
 Finds GitHub Actions jobs that failed at one attempt of a workflow run and passed
 at a later attempt of the same run: "green by luck". For each job it reports the
@@ -31,6 +31,7 @@ Options:
       --max-requests N    API request budget (default 300); the free rate_limit
                           read is not counted
       --json              machine-readable output
+      --sources           list every API request made, one "source" line each
       --keep DIR          save the raw API responses read into DIR
       --from-data DIR     replay a --keep directory offline: same output, no network
   -h, --help              this help
@@ -51,6 +52,7 @@ days=14
 workflow=""
 max_requests=300
 json=0
+sources=0
 keep=""
 from_data=""
 opts_given=0
@@ -60,6 +62,7 @@ while [ $# -gt 0 ]; do
     -h | --help) usage; exit 0 ;;
     --version) echo "$NAME $VERSION"; exit 0 ;;
     --json) json=1 ;;
+    --sources) sources=1 ;;
     -R | --repo)
       [ $# -ge 2 ] || die "$1 needs a value"
       repo="$2"; opts_given=1; shift ;;
@@ -90,7 +93,7 @@ done
 
 if [ -n "$from_data" ]; then
   [ -z "$keep" ] || die "--from-data and --keep cannot be combined"
-  [ "$opts_given" -eq 0 ] || die "--from-data replays the options it was saved with; only --json can be added"
+  [ "$opts_given" -eq 0 ] || die "--from-data replays the options it was saved with; only --json and --sources can be added"
   [ -r "$from_data/meta" ] && [ -r "$from_data/calls.tsv" ] || die "cannot read a saved run in $from_data"
   while IFS='=' read -r k v; do
     case "$k" in
@@ -414,9 +417,20 @@ if [ "$json" -eq 1 ]; then
      abstain_reason: (if $abstain == "" then null else $abstain end),
      flaky: ($agg[0] | map(del(.min_txt)))}'
 else
+  if [ "$njobs" -gt 0 ]; then
+    lost_txt=$(jq -nr --argjson l "$lost" '(($l * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")')
+    noun="jobs"
+    [ "$njobs" -eq 1 ] && noun="job"
+    verdict_line="verdict: FLAKY ($njobs $noun, $lost_txt min lost)"
+  elif [ -n "$abstain" ]; then
+    verdict_line="verdict: NOT ENOUGH DATA ($abstain)"
+  else
+    verdict_line="verdict: NONE FOUND"
+  fi
   head="$NAME  $repo  since $since ($days days)"
   [ -n "$workflow" ] && head="$head  workflow=$workflow"
   echo "$head"
+  echo "$verdict_line"
   total_txt=$total
   [ "$total_lb" = true ] && total_txt="$total+"
   echo "sampled $listed of $total_txt runs; $reran reran (attempt > 1), $inspected inspected; requests: $calls"
@@ -436,18 +450,13 @@ else
       | "  evidence  \($w) \($j)  run \(.run_id): "
         + (.attempts | map("attempt \(.attempt) \(.conclusion)") | join(" -> "))
         + "  [\(.source)]"' "$tmp/agg.json"
-    lost_txt=$(jq -nr --argjson l "$lost" '(($l * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")')
-    noun="jobs"
-    [ "$njobs" -eq 1 ] && noun="job"
-    verdict_line="verdict: FLAKY ($njobs $noun, $lost_txt min lost)"
-  elif [ -n "$abstain" ]; then
-    verdict_line="verdict: NOT ENOUGH DATA ($abstain)"
-  else
-    verdict_line="verdict: NONE FOUND"
   fi
   [ -z "$basis" ] || echo "  basis     $basis"
-  awk -F'\t' '{ printf "  source    GET %s -> %s\n", $1, $2 }' "$tmp/calls.tsv"
-  echo "$verdict_line"
+  if [ "$sources" -eq 1 ]; then
+    awk -F'\t' '{ printf "  source    GET %s -> %s\n", $1, $2 }' "$tmp/calls.tsv"
+  else
+    echo "sources: $calls API calls (list them with --sources, save the raw responses with --keep DIR)"
+  fi
 fi
 
 [ "$njobs" -gt 0 ] && exit 1

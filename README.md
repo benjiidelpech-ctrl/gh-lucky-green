@@ -23,8 +23,8 @@ comes with most systems and CI images.
 ## Usage
 
 ```
-gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE] [--max-requests N] [--json] [--keep DIR]
-gh lucky-green --from-data DIR [--json]
+gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE] [--max-requests N] [--json] [--sources] [--keep DIR]
+gh lucky-green --from-data DIR [--json] [--sources]
 ```
 
 - `--days N`: runs created in the last N days (default 14).
@@ -32,9 +32,11 @@ gh lucky-green --from-data DIR [--json]
 - `--max-requests N`: API request budget (default 300). The tool stops there and says so. The
   `rate_limit` read, which GitHub does not count, is not part of the budget but is listed and counted
   in `requests:`.
-- `--json`: one JSON object with the same information.
+- `--json`: one JSON object with the same information (it always carries the `sources`).
+- `--sources`: also list every API request made, one `source` line each (see Evidence). Without it
+  the report ends with one line giving the number of requests.
 - `--keep DIR`: also save the raw API responses in `DIR` (see Evidence).
-- `--from-data DIR`: replay a saved `--keep` directory, offline. Only `--json` can be added.
+- `--from-data DIR`: replay a saved `--keep` directory, offline. Only `--json` and `--sources` can be added.
 
 Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` API or runtime error, `3` not enough
 data to say (no rerun run could be inspected: the verdict is `NOT ENOUGH DATA` with the reason, never
@@ -55,7 +57,9 @@ attempt had a failed job.
 
 Every conclusion of the output can be checked against the API calls behind it.
 
-- `source` lines: one per API call really made, in order: method, path (with its query) and the HTTP
+The report starts with the header and the `verdict:` line; the rest follows.
+
+- `source` lines (printed with `--sources`): one per API call really made, in order: method, path (with its query) and the HTTP
   status it returned. A call that succeeded is `200`; a failed call shows its status (`404`, `403`) or
   `error`. The number of `source` lines equals `requests:` (in JSON: `sources` has `requests` entries).
 - `evidence` lines: for each flaky job and each run where it flaked, the run id, the conclusion of the
@@ -72,7 +76,7 @@ Every conclusion of the output can be checked against the API calls behind it.
 
 ```
 gh lucky-green -R cli/cli --days 14 --workflow deployment.yml --keep ./evidence
-gh lucky-green --from-data ./evidence
+gh lucky-green --from-data ./evidence --sources
 ```
 
 ## Examples
@@ -82,23 +86,25 @@ Real output on a public repository (`cli/cli`, a run that needed three attempts 
 ```
 $ gh lucky-green -R cli/cli --days 5
 gh-lucky-green  cli/cli  since 2026-12-13 (5 days)
-sampled 970 of 970 runs; 8 reran (attempt > 1), 8 inspected; requests: 28
+verdict: FLAKY (1 job, 2.9 min lost)
+sampled 975 of 975 runs; 8 reran (attempt > 1), 8 inspected; requests: 28
 green only after a rerun: 1 of 8 inspected
 
 WORKFLOW        JOB      FLAKES  MIN LOST  LAST SEEN   EXAMPLE
 deployment.yml  release  1       2.9       2026-12-16  https://github.com/cli/cli/actions/runs/49898843460/attempts/1
   evidence  deployment.yml release  run 49898843460: attempt 1 failure -> attempt 2 failure -> attempt 3 success  [GET repos/cli/cli/actions/runs/49898843460/attempts/1..3/jobs]
-  source    GET rate_limit -> 200
-  source    GET repos/cli/cli/actions/runs?created=%3E%3D2026-12-13&per_page=100&page=1 -> 200
-  (pages 2 to 10 and the job reads of the 8 rerun runs: 26 more source lines, left out here)
-verdict: FLAKY (1 job, 2.9 min lost)
+sources: 28 API calls (list them with --sources, save the raw responses with --keep DIR)
 ```
 
-Restrict to one workflow (real output, same repository; 5 requests instead of 28, nothing left out):
+The 28 requests behind it are listed by `--sources` (the first of them: `GET rate_limit`, then the
+run list pages 1 to 10 and the job reads of the 8 rerun runs).
+
+Restrict to one workflow and show the sources (real output, same repository; 5 requests instead of 28):
 
 ```
-$ gh lucky-green -R cli/cli --days 14 --workflow deployment.yml
+$ gh lucky-green -R cli/cli --days 14 --workflow deployment.yml --sources
 gh-lucky-green  cli/cli  since 2026-12-04 (14 days)  workflow=deployment.yml
+verdict: FLAKY (1 job, 2.9 min lost)
 sampled 3 of 3 runs; 1 reran (attempt > 1), 1 inspected; requests: 5
 green only after a rerun: 1 of 1 inspected
 
@@ -110,7 +116,6 @@ deployment.yml  release  1       2.9       2026-12-16  https://github.com/cli/cl
   source    GET repos/cli/cli/actions/runs/49898843460/attempts/1/jobs?per_page=100 -> 200
   source    GET repos/cli/cli/actions/runs/49898843460/attempts/2/jobs?per_page=100 -> 200
   source    GET repos/cli/cli/actions/runs/49898843460/attempts/3/jobs?per_page=100 -> 200
-verdict: FLAKY (1 job, 2.9 min lost)
 ```
 
 Cap the budget and read JSON (real output, trimmed). When the cap cuts the sample, the output says
@@ -133,7 +138,7 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - Reads: the GitHub REST API, through the token of your `gh` login. Three endpoints: the list of
   workflow runs, the jobs of each attempt of the runs that were rerun, and your rate limit.
   Only `GET` requests are made, and no GraphQL request (`GH_DEBUG=api` traces exactly the calls
-  listed as `source` lines). Without `-R`, the repository is read from
+  listed by `--sources`). Without `-R`, the repository is read from
   `git remote get-url origin`, which makes no request at all.
 - Sends: nothing anywhere else. No telemetry, no analytics, no other host than the GitHub API that
   `gh` already talks to.
@@ -164,9 +169,10 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 
 ## Tests
 
-`test/run.sh` runs every case in `test/cases/` against a fake `gh` and JSON fixtures: no network, no token.
-For every report it also checks that the `source` lines equal the calls made, and that `--keep` followed
-by `--from-data` gives the identical output and exit code.
+`bash test-fast.sh` (or `bash test/run.sh`) runs every case in `test/cases/` against a fake `gh` and JSON fixtures: no network, no token.
+For every report it also checks that the `source` lines (with `--sources`) equal the calls made, and that `--keep` followed
+by `--from-data` gives the identical output and exit code. A saved run whose `calls.tsv` was altered or cut is refused
+(exit code `2`, "replay data differs at call N").
 
 ## More
 

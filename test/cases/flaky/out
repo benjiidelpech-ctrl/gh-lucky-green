@@ -1,4 +1,5 @@
 gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: FLAKY (2 jobs, 35.5 min lost)
 sampled 4 of 4 runs; 3 reran (attempt > 1), 3 inspected; requests: 9
 green only after a rerun: 3 of 3 inspected
 
@@ -8,13 +9,4 @@ lint.yml  lint  1       0.5       2026-12-14  https://github.com/o/r/actions/run
   evidence  ci.yml test  run 102: attempt 1 failure -> attempt 2 timed_out -> attempt 3 success  [GET repos/o/r/actions/runs/102/attempts/1..3/jobs]
   evidence  ci.yml test  run 101: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/101/attempts/1..2/jobs]
   evidence  lint.yml lint  run 103: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/103/attempts/1..2/jobs]
-  source    GET rate_limit -> 200
-  source    GET repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=1 -> 200
-  source    GET repos/o/r/actions/runs/101/attempts/1/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/101/attempts/2/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/102/attempts/1/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/102/attempts/2/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/102/attempts/3/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/103/attempts/1/jobs?per_page=100 -> 200
-  source    GET repos/o/r/actions/runs/103/attempts/2/jobs?per_page=100 -> 200
-verdict: FLAKY (2 jobs, 35.5 min lost)
+sources: 9 API calls (list them with --sources, save the raw responses with --keep DIR)

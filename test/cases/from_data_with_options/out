@@ -1,1 +1,1 @@
-gh-lucky-green: --from-data replays the options it was saved with; only --json can be added
+gh-lucky-green: --from-data replays the options it was saved with; only --json and --sources can be added
