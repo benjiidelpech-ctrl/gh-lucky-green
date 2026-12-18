@@ -7,6 +7,10 @@ minutes on every rerun and hides real failures behind "just rerun it".
 `gh lucky-green` reads the rerun history of a repository and lists those jobs: how many times each
 one flaked, how many minutes the failed attempts burned, when it last happened, and a run to open.
 
+Similar extensions exist (gh-flaky, gh-flakefinder, gh-flaky-detect) and the core idea is the same.
+What this one adds: a hard request budget (default 300) that reads `/rate_limit` and stops cleanly,
+a plain "sampled N of M runs" note whenever the result is partial, and no local cache or file written.
+
 ## Install
 
 ```
@@ -114,3 +118,7 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 ## Tests
 
 `test/run.sh` runs every case in `test/cases/` against a fake `gh` and JSON fixtures: no network, no token.
+
+## More
+
+https://runtally-tools.bdelpech.chatgpt.site/?via=cc-ghext
