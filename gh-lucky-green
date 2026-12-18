@@ -7,7 +7,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.1"
+VERSION="0.1.2"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -15,19 +15,24 @@ MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1
 usage() {
   cat <<'EOF'
 Usage: gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE]
-                      [--max-requests N] [--json]
+                      [--max-requests N] [--json] [--keep DIR]
+       gh lucky-green --from-data DIR [--json]
 
 Finds GitHub Actions jobs that failed at one attempt of a workflow run and passed
 at a later attempt of the same run: "green by luck". For each job it reports the
 number of flakes, the minutes lost in the failed attempts, the last occurrence and
-an example run.
+an example run. Every report lists the API calls it rests on ("source" lines) and,
+for each flaky job, the run, the attempts and their conclusions ("evidence" lines).
 
 Options:
   -R, --repo owner/repo   repository (default: current directory's repository)
       --days N            look at runs created in the last N days (default 14)
       --workflow W        only this workflow: a name ("CI") or a file ("ci.yml")
-      --max-requests N    API request budget (default 300)
+      --max-requests N    API request budget (default 300); the free rate_limit
+                          read is not counted
       --json              machine-readable output
+      --keep DIR          save the raw API responses read into DIR
+      --from-data DIR     replay a --keep directory offline: same output, no network
   -h, --help              this help
       --version           print version
 
@@ -46,6 +51,9 @@ days=14
 workflow=""
 max_requests=300
 json=0
+keep=""
+from_data=""
+opts_given=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -54,25 +62,49 @@ while [ $# -gt 0 ]; do
     --json) json=1 ;;
     -R | --repo)
       [ $# -ge 2 ] || die "$1 needs a value"
-      repo="$2"; shift ;;
-    --repo=*) repo="${1#--repo=}" ;;
+      repo="$2"; opts_given=1; shift ;;
+    --repo=*) repo="${1#--repo=}"; opts_given=1 ;;
     --days)
       [ $# -ge 2 ] || die "--days needs a value"
-      days="$2"; shift ;;
-    --days=*) days="${1#--days=}" ;;
+      days="$2"; opts_given=1; shift ;;
+    --days=*) days="${1#--days=}"; opts_given=1 ;;
     --workflow)
       [ $# -ge 2 ] || die "--workflow needs a value"
-      workflow="$2"; shift ;;
-    --workflow=*) workflow="${1#--workflow=}" ;;
+      workflow="$2"; opts_given=1; shift ;;
+    --workflow=*) workflow="${1#--workflow=}"; opts_given=1 ;;
     --max-requests)
       [ $# -ge 2 ] || die "--max-requests needs a value"
-      max_requests="$2"; shift ;;
-    --max-requests=*) max_requests="${1#--max-requests=}" ;;
+      max_requests="$2"; opts_given=1; shift ;;
+    --max-requests=*) max_requests="${1#--max-requests=}"; opts_given=1 ;;
+    --keep)
+      [ $# -ge 2 ] || die "--keep needs a directory"
+      keep="$2"; shift ;;
+    --from-data)
+      [ $# -ge 2 ] || die "--from-data needs a directory"
+      from_data="$2"; shift ;;
     -*) die "unknown option: $1 (see --help)" ;;
     *) die "unexpected argument: $1 (see --help)" ;;
   esac
   shift
 done
+
+if [ -n "$from_data" ]; then
+  [ -z "$keep" ] || die "--from-data and --keep cannot be combined"
+  [ "$opts_given" -eq 0 ] || die "--from-data replays the options it was saved with; only --json can be added"
+  [ -r "$from_data/meta" ] && [ -r "$from_data/calls.tsv" ] || die "cannot read a saved run in $from_data"
+  while IFS='=' read -r k v; do
+    case "$k" in
+      repo) repo="$v" ;;
+      days) days="$v" ;;
+      workflow) workflow="$v" ;;
+      max_requests) max_requests="$v" ;;
+      now) replay_now="$v" ;;
+      max_pages) MAX_PAGES="$v" ;;
+    esac
+  done <"$from_data/meta"
+  case "${replay_now:-}" in '' | *[!0-9]*) die "$from_data/meta has no valid time" ;; esac
+  case "$MAX_PAGES" in '' | *[!0-9]*) die "$from_data/meta has an invalid page limit" ;; esac
+fi
 
 bounded() { # bounded NAME VALUE MIN MAX
   case "$2" in '' | *[!0-9]*) ;; *) [ "${#2}" -le 6 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && return 0 ;; esac
@@ -85,7 +117,7 @@ bounded --max-requests "$max_requests" 1 5000
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lucky-green.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-if [ -z "$repo" ]; then
+if [ -z "$repo" ] && [ -z "$from_data" ]; then
   # Read the origin remote of the current directory: no API request is made for this.
   url=$(git remote get-url origin 2>/dev/null) ||
     die "cannot determine the repository (no git remote named origin); use -R owner/repo"
@@ -115,12 +147,57 @@ if [ -n "$workflow" ]; then
   esac
 fi
 
-now="${LUCKY_GREEN_NOW_EPOCH:-$(date +%s)}"
+now="${replay_now:-${LUCKY_GREEN_NOW_EPOCH:-$(date +%s)}}"
 since=$(jq -nr --argjson n "$now" --argjson d "$days" '($n - $d * 86400) | strftime("%Y-%m-%d")')
+
+# ------------------------------------------------------------------- calls ---
+
+used=0    # requests counted against the budget
+calls=0   # every API call made, the rate_limit read included
+: >"$tmp/calls.tsv"
+
+if [ -n "$keep" ]; then
+  mkdir -p "$keep" || die "cannot write $keep"
+  rm -f "$keep"/calls.tsv "$keep"/meta "$keep"/[0-9][0-9][0-9].json "$keep"/[0-9][0-9][0-9].err
+  printf 'repo=%s\ndays=%s\nworkflow=%s\nmax_requests=%s\nnow=%s\nmax_pages=%s\nversion=%s\n' \
+    "$repo" "$days" "$workflow" "$max_requests" "$now" "$MAX_PAGES" "$VERSION" >"$keep/meta" || die "cannot write $keep"
+  : >"$keep/calls.tsv"
+fi
+
+# api PATH OUTFILE [free] : one GET call. Records "path<TAB>status" for the report, saves
+# the raw response under --keep, or serves it from the --from-data directory.
+api() {
+  local rc=0 st=200 seq saved
+  [ "${3:-}" = free ] || used=$((used + 1))
+  calls=$((calls + 1))
+  seq=$(printf '%03d' "$calls")
+  if [ -n "$from_data" ]; then
+    saved=$(sed -n "${calls}p" "$from_data/calls.tsv")
+    [ -n "$saved" ] || die "replay data ends after $((calls - 1)) calls, the run needs more"
+    [ "${saved%%$'\t'*}" = "$1" ] || die "replay data differs at call $calls: saved ${saved%%$'\t'*}, needed $1"
+    st=${saved#*$'\t'}
+    if [ "$st" = 200 ]; then cp "$from_data/$seq.json" "$2" || die "cannot read $from_data/$seq.json"
+    else cp "$from_data/$seq.err" "$tmp/err" 2>/dev/null || : >"$tmp/err"; rc=1
+    fi
+  else
+    gh api "$1" >"$2" 2>"$tmp/err" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      st=$(grep -o 'HTTP [0-9][0-9]*' "$tmp/err" | head -1 | cut -d' ' -f2 || true)
+      st=${st:-error}
+    fi
+    if [ -n "$keep" ]; then
+      if [ "$rc" -eq 0 ]; then cp "$2" "$keep/$seq.json"; else cp "$tmp/err" "$keep/$seq.err"; fi
+      printf '%s\t%s\n' "$1" "$st" >>"$keep/calls.tsv"
+    fi
+  fi
+  printf '%s\t%s\n' "$1" "$st" >>"$tmp/calls.tsv"
+  return "$rc"
+}
 
 # ----------------------------------------------------------------- budget ---
 
-rl=$(gh api rate_limit 2>"$tmp/err") || die "cannot read the rate limit: $(head -1 "$tmp/err")"
+api rate_limit "$tmp/rl.json" free || die "cannot read the rate limit: $(head -1 "$tmp/err")"
+rl=$(cat "$tmp/rl.json")
 remaining=$(jq -r '.resources.core.remaining' <<<"$rl")
 reset=$(jq -r '.resources.core.reset | todate' <<<"$rl")
 avail=$((remaining - RESERVE))
@@ -134,11 +211,6 @@ if [ "$avail" -lt "$budget" ]; then
   rate_bound=1
 fi
 
-used=0
-api() { # api PATH OUTFILE ; one counted request
-  used=$((used + 1))
-  gh api "$1" >"$2" 2>"$tmp/err"
-}
 is_rate_limit() { grep -qi 'rate limit' "$tmp/err"; }
 
 partial_reason=""   # why the sample is incomplete, empty when it is not
@@ -211,10 +283,13 @@ analyse='
        | select(($f | length) > 0)
        | {workflow: $wf, job: $j[0].name, secs: ($f | map(.s) | add),
           last: ($f | map(.end) | max),
-          url: ($url + "/attempts/" + ($f | map(.a) | min | tostring))} ]}'
+          url: ($url + "/attempts/" + ($f | map(.a) | min | tostring)),
+          run_id: $id, run_url: $url, read_attempts: $att,
+          attempts: [$j | sort_by(.a)[] | {attempt: .a, conclusion: (.c // "unknown")}]} ]}'
 
 : >"$tmp/flakes.jsonl"
 inspected=0
+: >"$tmp/inspected.ids"
 green_after=0
 while IFS= read -r run; do
   [ -n "$run" ] || continue
@@ -244,9 +319,10 @@ while IFS= read -r run; do
   done
   [ "$ok" -eq 1 ] || continue
   jobs_truncated=$((jobs_truncated + $(jq -s '[.[] | select(.more)] | length' "$tmp/run.jsonl")))
-  res=$(jq -sc --arg wf "$(jq -r '(.path // "" | split("/") | last) as $b | if $b == "" then .name else $b end' <<<"$run")" --arg url "$(jq -r .html_url <<<"$run")" \
+  res=$(jq -sc --argjson id "$id" --argjson att "$att" --arg wf "$(jq -r '(.path // "" | split("/") | last) as $b | if $b == "" then .name else $b end' <<<"$run")" --arg url "$(jq -r .html_url <<<"$run")" \
     --arg concl "$(jq -r '.conclusion // ""' <<<"$run")" "$analyse" "$tmp/run.jsonl")
   inspected=$((inspected + 1))
+  echo "$id" >>"$tmp/inspected.ids"
   [ "$(jq -r .gar <<<"$res")" = true ] && green_after=$((green_after + 1))
   jq -c '.flakes[]' <<<"$res" >>"$tmp/flakes.jsonl"
 done <"$tmp/reran.jsonl"
@@ -254,14 +330,16 @@ done <"$tmp/reran.jsonl"
 # --------------------------------------------------------------- report ---
 
 # Aggregate by workflow and job, most unstable first.
-jq -sc '
+jq -sc --arg repo "$repo" '
   group_by([.workflow, .job])
   | map({workflow: .[0].workflow, job: .[0].job, flakes: length,
          secs: (map(.secs) | add), last: (map(.last) | max),
-         example_url: (max_by(.last).url)})
+         example_url: (max_by(.last).url),
+         evidence: (sort_by(-.run_id) | map({run_id, run_url, attempts,
+           source: "GET repos/\($repo)/actions/runs/\(.run_id)/attempts/1..\(.read_attempts)/jobs"}))})
   | sort_by([-.flakes, -.secs, .workflow, .job])
   | map({workflow, job, flakes, minutes_lost: ((.secs / 60 * 10 | round) / 10),
-         last_seen: (.last[0:10]), example_url,
+         last_seen: (.last[0:10]), example_url, evidence,
          min_txt: ((.secs / 60 * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")})' \
   "$tmp/flakes.jsonl" >"$tmp/agg.json"
 njobs=$(jq 'length' "$tmp/agg.json")
@@ -290,6 +368,9 @@ if [ "$jobs_truncated" -gt 0 ]; then
   reason_text="${reason_text:+$reason_text; }$jobs_truncated attempt(s) had more than 100 jobs, only the first 100 were read"
 fi
 
+# Which runs the verdict rests on (when nothing was found, or nothing could be said).
+ids_txt=$(jq -Rsr 'split("\n") | map(select(length > 0)) | (.[0:10] | join(", ")) + (if length > 10 then ", and \(length - 10) more" else "" end)' "$tmp/inspected.ids")
+
 # Verdict: with no rerun run inspected the tool cannot say anything, so it abstains.
 abstain=""
 if [ "$njobs" -eq 0 ] && [ "$inspected" -eq 0 ]; then
@@ -298,19 +379,37 @@ if [ "$njobs" -eq 0 ] && [ "$inspected" -eq 0 ]; then
   else abstain="none of the $reran rerun runs could be inspected"
   fi
 fi
+basis=""
+if [ "$njobs" -eq 0 ]; then
+  if [ -n "$abstain" ]; then
+    case "$abstain" in
+      "no run in the window") basis="no workflow run was created in the window, so there is nothing to conclude from" ;;
+      "no rerun run in the sample") basis="$listed run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from" ;;
+      *) basis="$reran rerun run(s) found but none could be read ($skipped skipped on an API error, the rest not reached): nothing to conclude from" ;;
+    esac
+  else
+    basis="inspected $inspected rerun run(s) ($ids_txt): in none did a job fail at one attempt and pass at its last attempt"
+  fi
+fi
 
 if [ "$json" -eq 1 ]; then
   jq -S -n --arg repo "$repo" --argjson days "$days" --arg since "$since" --arg wf "$workflow" \
-    --argjson max "$max_requests" --argjson used "$used" --arg reason "$reason_text" \
+    --argjson max "$max_requests" --arg reason "$reason_text" \
     --argjson total "$total" --argjson tlb "$total_lb" --argjson listed "$listed" --argjson reran "$reran" \
     --argjson inspected "$inspected" --argjson gar "$green_after" --argjson skipped "$skipped" \
-    --arg abstain "$abstain" --argjson njobs "$njobs" \
+    --arg abstain "$abstain" --argjson njobs "$njobs" --argjson calls "$calls" --arg basis "$basis" \
+    --slurpfile ids "$tmp/inspected.ids" \
+    --rawfile calltsv "$tmp/calls.tsv" \
     --slurpfile agg "$tmp/agg.json" '
     {repo: $repo, days: $days, since: $since, workflow: (if $wf == "" then null else $wf end),
-     max_requests: $max, requests: $used,
+     max_requests: $max, requests: $calls,
      partial: ($reason != ""), partial_reason: (if $reason == "" then null else $reason end),
      runs: {total: $total, listed: $listed, rerun: $reran, inspected: $inspected,
-            skipped: $skipped, green_after_rerun: $gar, total_is_lower_bound: $tlb},
+            skipped: $skipped, green_after_rerun: $gar, total_is_lower_bound: $tlb,
+            inspected_ids: $ids[0:0] + $ids},
+     basis: (if $basis == "" then null else $basis end),
+     sources: ($calltsv | split("\n") | map(select(length > 0) | split("\t")
+                | {method: "GET", path: .[0], status: (.[1] | tonumber? // .)})),
      verdict: (if $njobs > 0 then "FLAKY" elif $abstain != "" then "NOT_ENOUGH_DATA" else "NONE_FOUND" end),
      abstain_reason: (if $abstain == "" then null else $abstain end),
      flaky: ($agg[0] | map(del(.min_txt)))}'
@@ -320,7 +419,7 @@ else
   echo "$head"
   total_txt=$total
   [ "$total_lb" = true ] && total_txt="$total+"
-  echo "sampled $listed of $total_txt runs; $reran reran (attempt > 1), $inspected inspected; requests: $used"
+  echo "sampled $listed of $total_txt runs; $reran reran (attempt > 1), $inspected inspected; requests: $calls"
   echo "green only after a rerun: $green_after of $inspected inspected"
   [ -n "$reason_text" ] && echo "note: partial sample, $reason_text"
   if [ "$njobs" -gt 0 ]; then
@@ -333,15 +432,22 @@ else
       END { for (r = 1; r <= rows; r++) { line = ""
               for (i = 1; i <= cols; i++) line = line (i < cols ? sprintf("%-" (w[i] + 2) "s", c[r, i]) : c[r, i])
               print line } }'
+    jq -r '.[] | .workflow as $w | .job as $j | .evidence[]
+      | "  evidence  \($w) \($j)  run \(.run_id): "
+        + (.attempts | map("attempt \(.attempt) \(.conclusion)") | join(" -> "))
+        + "  [\(.source)]"' "$tmp/agg.json"
     lost_txt=$(jq -nr --argjson l "$lost" '(($l * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")')
     noun="jobs"
     [ "$njobs" -eq 1 ] && noun="job"
-    echo "verdict: FLAKY ($njobs $noun, $lost_txt min lost)"
+    verdict_line="verdict: FLAKY ($njobs $noun, $lost_txt min lost)"
   elif [ -n "$abstain" ]; then
-    echo "verdict: NOT ENOUGH DATA ($abstain)"
+    verdict_line="verdict: NOT ENOUGH DATA ($abstain)"
   else
-    echo "verdict: NONE FOUND"
+    verdict_line="verdict: NONE FOUND"
   fi
+  [ -z "$basis" ] || echo "  basis     $basis"
+  awk -F'\t' '{ printf "  source    GET %s -> %s\n", $1, $2 }' "$tmp/calls.tsv"
+  echo "$verdict_line"
 fi
 
 [ "$njobs" -gt 0 ] && exit 1

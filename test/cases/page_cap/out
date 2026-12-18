@@ -1,5 +1,9 @@
 gh-lucky-green  o/r  since 2026-12-04 (14 days)
-sampled 200 of 2500+ runs; 0 reran (attempt > 1), 0 inspected; requests: 2
+sampled 200 of 2500+ runs; 0 reran (attempt > 1), 0 inspected; requests: 3
 green only after a rerun: 0 of 0 inspected
 note: partial sample, GitHub returns at most 1000 runs per query; narrow with --days or --workflow
+  basis     200 run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from
+  source    GET rate_limit -> 200
+  source    GET repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=1 -> 200
+  source    GET repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=2 -> 200
 verdict: NOT ENOUGH DATA (no rerun run in the sample)

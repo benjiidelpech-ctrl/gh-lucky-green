@@ -1,15 +1,17 @@
 {
   "abstain_reason": "no rerun run in the sample",
+  "basis": "3 run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from",
   "days": 14,
   "flaky": [],
   "max_requests": 300,
   "partial": false,
   "partial_reason": null,
   "repo": "o/r",
-  "requests": 1,
+  "requests": 2,
   "runs": {
     "green_after_rerun": 0,
     "inspected": 0,
+    "inspected_ids": [],
     "listed": 3,
     "rerun": 0,
     "skipped": 0,
@@ -17,6 +19,18 @@
     "total_is_lower_bound": false
   },
   "since": "2026-12-04",
+  "sources": [
+    {
+      "method": "GET",
+      "path": "rate_limit",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=1",
+      "status": 200
+    }
+  ],
   "verdict": "NOT_ENOUGH_DATA",
   "workflow": null
 }

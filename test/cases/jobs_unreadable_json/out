@@ -1,8 +1,26 @@
 {
   "abstain_reason": null,
+  "basis": null,
   "days": 14,
   "flaky": [
     {
+      "evidence": [
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "conclusion": "failure"
+            },
+            {
+              "attempt": 2,
+              "conclusion": "success"
+            }
+          ],
+          "run_id": 80,
+          "run_url": "https://github.com/o/r/actions/runs/80",
+          "source": "GET repos/o/r/actions/runs/80/attempts/1..2/jobs"
+        }
+      ],
       "example_url": "https://github.com/o/r/actions/runs/80/attempts/1",
       "flakes": 1,
       "job": "test",
@@ -15,10 +33,13 @@
   "partial": true,
   "partial_reason": "1 rerun run skipped, its jobs could not be read",
   "repo": "o/r",
-  "requests": 4,
+  "requests": 5,
   "runs": {
     "green_after_rerun": 1,
     "inspected": 1,
+    "inspected_ids": [
+      80
+    ],
     "listed": 2,
     "rerun": 2,
     "skipped": 1,
@@ -26,6 +47,33 @@
     "total_is_lower_bound": false
   },
   "since": "2026-12-04",
+  "sources": [
+    {
+      "method": "GET",
+      "path": "rate_limit",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/80/attempts/1/jobs?per_page=100",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/80/attempts/2/jobs?per_page=100",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/81/attempts/1/jobs?per_page=100",
+      "status": 404
+    }
+  ],
   "verdict": "FLAKY",
   "workflow": null
 }

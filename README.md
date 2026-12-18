@@ -9,7 +9,7 @@ one flaked, how many minutes the failed attempts burned, when it last happened, 
 
 Similar extensions exist (gh-flaky, gh-flakefinder, gh-flaky-detect) and the core idea is the same.
 What this one adds: a hard request budget (default 300) that reads `/rate_limit` and stops cleanly,
-a plain "sampled N of M runs" note whenever the result is partial, and no local cache or file written.
+a plain "sampled N of M runs" note whenever the result is partial, and no local cache (a file is written only if you pass `--keep`).
 
 ## Install
 
@@ -23,13 +23,18 @@ comes with most systems and CI images.
 ## Usage
 
 ```
-gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE] [--max-requests N] [--json]
+gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE] [--max-requests N] [--json] [--keep DIR]
+gh lucky-green --from-data DIR [--json]
 ```
 
 - `--days N`: runs created in the last N days (default 14).
 - `--workflow W`: one workflow, by file (`ci.yml`) or by name (`CI`).
-- `--max-requests N`: API request budget (default 300). The tool stops there and says so.
+- `--max-requests N`: API request budget (default 300). The tool stops there and says so. The
+  `rate_limit` read, which GitHub does not count, is not part of the budget but is listed and counted
+  in `requests:`.
 - `--json`: one JSON object with the same information.
+- `--keep DIR`: also save the raw API responses in `DIR` (see Evidence).
+- `--from-data DIR`: replay a saved `--keep` directory, offline. Only `--json` can be added.
 
 Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` API or runtime error, `3` not enough
 data to say (no rerun run could be inspected: the verdict is `NOT ENOUGH DATA` with the reason, never
@@ -46,6 +51,30 @@ skipped, that is still red at its last attempt (only a job that is green at the 
 "Runs green only after a rerun" counts the inspected runs that finished green although an earlier
 attempt had a failed job.
 
+## Evidence
+
+Every conclusion of the output can be checked against the API calls behind it.
+
+- `source` lines: one per API call really made, in order: method, path (with its query) and the HTTP
+  status it returned. A call that succeeded is `200`; a failed call shows its status (`404`, `403`) or
+  `error`. The number of `source` lines equals `requests:` (in JSON: `sources` has `requests` entries).
+- `evidence` lines: for each flaky job and each run where it flaked, the run id, the conclusion of the
+  job at every attempt, and the call range that returned them (`attempts/1..3/jobs` is attempts 1,
+  2 and 3 of that run). In JSON: `flaky[].evidence[]` with `run_id`, `run_url`, `attempts` and `source`.
+  Check one by hand: `gh api repos/OWNER/REPO/actions/runs/RUN_ID/attempts/N/jobs`.
+- `basis` line, when no flaky job is listed: for `NONE FOUND`, the rerun runs that were inspected
+  (ids) and the rule that none of them met; for `NOT ENOUGH DATA`, why the tool abstains (no run, no
+  rerun, or reruns that could not be read). In JSON: `basis` and `runs.inspected_ids`.
+- `--keep DIR` saves each response as `DIR/NNN.json` (`NNN.err` for a failed call), the list of calls
+  in `DIR/calls.tsv` and the options and clock in `DIR/meta`. `--from-data DIR` runs the same analysis
+  on those files with no network and no `gh` call: the output and the exit code are identical to the
+  original run, which is how a result can be audited later.
+
+```
+gh lucky-green -R cli/cli --days 14 --workflow deployment.yml --keep ./evidence
+gh lucky-green --from-data ./evidence
+```
+
 ## Examples
 
 Real output on a public repository (`cli/cli`, a run that needed three attempts to release):
@@ -53,24 +82,34 @@ Real output on a public repository (`cli/cli`, a run that needed three attempts 
 ```
 $ gh lucky-green -R cli/cli --days 5
 gh-lucky-green  cli/cli  since 2026-12-13 (5 days)
-sampled 958 of 958 runs; 8 reran (attempt > 1), 8 inspected; requests: 27
+sampled 970 of 970 runs; 8 reran (attempt > 1), 8 inspected; requests: 28
 green only after a rerun: 1 of 8 inspected
 
 WORKFLOW        JOB      FLAKES  MIN LOST  LAST SEEN   EXAMPLE
 deployment.yml  release  1       2.9       2026-12-16  https://github.com/cli/cli/actions/runs/49898843460/attempts/1
+  evidence  deployment.yml release  run 49898843460: attempt 1 failure -> attempt 2 failure -> attempt 3 success  [GET repos/cli/cli/actions/runs/49898843460/attempts/1..3/jobs]
+  source    GET rate_limit -> 200
+  source    GET repos/cli/cli/actions/runs?created=%3E%3D2026-12-13&per_page=100&page=1 -> 200
+  (pages 2 to 10 and the job reads of the 8 rerun runs: 26 more source lines, left out here)
 verdict: FLAKY (1 job, 2.9 min lost)
 ```
 
-Restrict to one workflow (real output, same repository; 4 requests instead of 27):
+Restrict to one workflow (real output, same repository; 5 requests instead of 28, nothing left out):
 
 ```
 $ gh lucky-green -R cli/cli --days 14 --workflow deployment.yml
 gh-lucky-green  cli/cli  since 2026-12-04 (14 days)  workflow=deployment.yml
-sampled 3 of 3 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
+sampled 3 of 3 runs; 1 reran (attempt > 1), 1 inspected; requests: 5
 green only after a rerun: 1 of 1 inspected
 
 WORKFLOW        JOB      FLAKES  MIN LOST  LAST SEEN   EXAMPLE
 deployment.yml  release  1       2.9       2026-12-16  https://github.com/cli/cli/actions/runs/49898843460/attempts/1
+  evidence  deployment.yml release  run 49898843460: attempt 1 failure -> attempt 2 failure -> attempt 3 success  [GET repos/cli/cli/actions/runs/49898843460/attempts/1..3/jobs]
+  source    GET rate_limit -> 200
+  source    GET repos/cli/cli/actions/workflows/deployment.yml/runs?created=%3E%3D2026-12-04&per_page=100&page=1 -> 200
+  source    GET repos/cli/cli/actions/runs/49898843460/attempts/1/jobs?per_page=100 -> 200
+  source    GET repos/cli/cli/actions/runs/49898843460/attempts/2/jobs?per_page=100 -> 200
+  source    GET repos/cli/cli/actions/runs/49898843460/attempts/3/jobs?per_page=100 -> 200
 verdict: FLAKY (1 job, 2.9 min lost)
 ```
 
@@ -83,7 +122,7 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
   "flaky": [ { "job": "release", "workflow": "deployment.yml", "flakes": 1, "minutes_lost": 2.9, ... } ],
   "partial": true,
   "partial_reason": "request budget of 12 reached; raise --max-requests for a fuller picture",
-  "requests": 11,
+  "requests": 12,
   "runs": { "total": 958, "listed": 400, "rerun": 4, "inspected": 3, ... },
   ...
 }
@@ -93,11 +132,13 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 
 - Reads: the GitHub REST API, through the token of your `gh` login. Three endpoints: the list of
   workflow runs, the jobs of each attempt of the runs that were rerun, and your rate limit.
-  Only `GET` requests are made, and no GraphQL request. Without `-R`, the repository is read from
+  Only `GET` requests are made, and no GraphQL request (`GH_DEBUG=api` traces exactly the calls
+  listed as `source` lines). Without `-R`, the repository is read from
   `git remote get-url origin`, which makes no request at all.
 - Sends: nothing anywhere else. No telemetry, no analytics, no other host than the GitHub API that
   `gh` already talks to.
-- Stores: nothing. Intermediate data lives in a temporary directory removed on exit.
+- Stores: nothing, unless you pass `--keep DIR`, which writes the raw responses into that directory.
+  Intermediate data lives in a temporary directory removed on exit.
 
 ## Cost and honesty about the sample
 
@@ -124,6 +165,8 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 ## Tests
 
 `test/run.sh` runs every case in `test/cases/` against a fake `gh` and JSON fixtures: no network, no token.
+For every report it also checks that the `source` lines equal the calls made, and that `--keep` followed
+by `--from-data` gives the identical output and exit code.
 
 ## More
 
