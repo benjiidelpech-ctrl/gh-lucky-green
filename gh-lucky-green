@@ -3,10 +3,11 @@
 # A job is flaky when it fails at attempt k and succeeds at a later attempt of the
 # SAME workflow run (same commit). Reads run history through the GitHub REST API.
 #
-# Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 usage or API error.
+# Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
+# 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.0"
+VERSION="0.1.1"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -30,7 +31,8 @@ Options:
   -h, --help              this help
       --version           print version
 
-Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 usage or API error.
+Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
+            3 not enough data to say (no rerun run inspected), 64 invalid option value.
 EOF
 }
 
@@ -72,15 +74,28 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-case "$days" in '' | *[!0-9]* | 0) die "--days needs a positive integer, got: $days" ;; esac
-case "$max_requests" in '' | *[!0-9]* | 0) die "--max-requests needs a positive integer, got: $max_requests" ;; esac
+bounded() { # bounded NAME VALUE MIN MAX
+  case "$2" in '' | *[!0-9]*) ;; *) [ "${#2}" -le 6 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && return 0 ;; esac
+  echo "$NAME: $1 must be between $3 and $4, got: $2" >&2
+  exit 64
+}
+bounded --days "$days" 1 400
+bounded --max-requests "$max_requests" 1 5000
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lucky-green.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
 if [ -z "$repo" ]; then
-  repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$tmp/err") ||
-    die "cannot determine the repository ($(head -1 "$tmp/err")); use -R owner/repo"
+  # Read the origin remote of the current directory: no API request is made for this.
+  url=$(git remote get-url origin 2>/dev/null) ||
+    die "cannot determine the repository (no git remote named origin); use -R owner/repo"
+  case "$url" in
+    https://github.com/* | http://github.com/* | git@github.com:* | ssh://git@github.com/*)
+      repo=${url#*github.com[:/]}
+      repo=${repo%.git}
+      repo=${repo%/} ;;
+    *) die "cannot determine the repository (remote origin is not a github.com URL: $url); use -R owner/repo" ;;
+  esac
 fi
 case "$repo" in
   */*) ;;
@@ -191,6 +206,7 @@ analyse='
      flakes: [ $js | group_by(.name)[] | . as $j
        | ([$j[] | select(.c == "success") | .a] | min) as $ok
        | select($ok != null)
+       | select(($j | max_by(.a) | .c) == "success")
        | [$j[] | select((.c | bad) and .a < $ok)] as $f
        | select(($f | length) > 0)
        | {workflow: $wf, job: $j[0].name, secs: ($f | map(.s) | add),
@@ -264,18 +280,39 @@ case "$partial_reason" in
     fi ;;
   *) reason_text="$partial_reason" ;;
 esac
+# Runs that could not be read and attempts cut at 100 jobs also make the sample partial.
+if [ "$skipped" -eq 1 ]; then
+  reason_text="${reason_text:+$reason_text; }1 rerun run skipped, its jobs could not be read"
+elif [ "$skipped" -gt 1 ]; then
+  reason_text="${reason_text:+$reason_text; }$skipped rerun runs skipped, their jobs could not be read"
+fi
+if [ "$jobs_truncated" -gt 0 ]; then
+  reason_text="${reason_text:+$reason_text; }$jobs_truncated attempt(s) had more than 100 jobs, only the first 100 were read"
+fi
+
+# Verdict: with no rerun run inspected the tool cannot say anything, so it abstains.
+abstain=""
+if [ "$njobs" -eq 0 ] && [ "$inspected" -eq 0 ]; then
+  if [ "$listed" -eq 0 ]; then abstain="no run in the window"
+  elif [ "$reran" -eq 0 ]; then abstain="no rerun run in the sample"
+  else abstain="none of the $reran rerun runs could be inspected"
+  fi
+fi
 
 if [ "$json" -eq 1 ]; then
   jq -S -n --arg repo "$repo" --argjson days "$days" --arg since "$since" --arg wf "$workflow" \
     --argjson max "$max_requests" --argjson used "$used" --arg reason "$reason_text" \
     --argjson total "$total" --argjson tlb "$total_lb" --argjson listed "$listed" --argjson reran "$reran" \
     --argjson inspected "$inspected" --argjson gar "$green_after" --argjson skipped "$skipped" \
+    --arg abstain "$abstain" --argjson njobs "$njobs" \
     --slurpfile agg "$tmp/agg.json" '
     {repo: $repo, days: $days, since: $since, workflow: (if $wf == "" then null else $wf end),
      max_requests: $max, requests: $used,
      partial: ($reason != ""), partial_reason: (if $reason == "" then null else $reason end),
      runs: {total: $total, listed: $listed, rerun: $reran, inspected: $inspected,
             skipped: $skipped, green_after_rerun: $gar, total_is_lower_bound: $tlb},
+     verdict: (if $njobs > 0 then "FLAKY" elif $abstain != "" then "NOT_ENOUGH_DATA" else "NONE_FOUND" end),
+     abstain_reason: (if $abstain == "" then null else $abstain end),
      flaky: ($agg[0] | map(del(.min_txt)))}'
 else
   head="$NAME  $repo  since $since ($days days)"
@@ -286,14 +323,6 @@ else
   echo "sampled $listed of $total_txt runs; $reran reran (attempt > 1), $inspected inspected; requests: $used"
   echo "green only after a rerun: $green_after of $inspected inspected"
   [ -n "$reason_text" ] && echo "note: partial sample, $reason_text"
-  if [ "$skipped" -gt 0 ]; then
-    if [ "$skipped" -eq 1 ]; then
-      echo "note: 1 rerun run skipped, its jobs could not be read"
-    else
-      echo "note: $skipped rerun runs skipped, their jobs could not be read"
-    fi
-  fi
-  [ "$jobs_truncated" -gt 0 ] && echo "note: $jobs_truncated attempt(s) had more than 100 jobs; only the first 100 were read"
   if [ "$njobs" -gt 0 ]; then
     echo
     {
@@ -308,10 +337,13 @@ else
     noun="jobs"
     [ "$njobs" -eq 1 ] && noun="job"
     echo "verdict: FLAKY ($njobs $noun, $lost_txt min lost)"
+  elif [ -n "$abstain" ]; then
+    echo "verdict: NOT ENOUGH DATA ($abstain)"
   else
     echo "verdict: NONE FOUND"
   fi
 fi
 
 [ "$njobs" -gt 0 ] && exit 1
+[ -n "$abstain" ] && exit 3
 exit 0

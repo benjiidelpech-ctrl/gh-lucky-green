@@ -1,0 +1,22 @@
+{
+  "abstain_reason": "no rerun run in the sample",
+  "days": 14,
+  "flaky": [],
+  "max_requests": 300,
+  "partial": false,
+  "partial_reason": null,
+  "repo": "o/r",
+  "requests": 1,
+  "runs": {
+    "green_after_rerun": 0,
+    "inspected": 0,
+    "listed": 3,
+    "rerun": 0,
+    "skipped": 0,
+    "total": 3,
+    "total_is_lower_bound": false
+  },
+  "since": "2026-12-04",
+  "verdict": "NOT_ENOUGH_DATA",
+  "workflow": null
+}

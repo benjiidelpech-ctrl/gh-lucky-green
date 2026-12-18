@@ -1,0 +1,16 @@
+{
+ "total_count": 1,
+ "workflow_runs": [
+  {
+   "conclusion": "failure",
+   "created_at": "2026-12-10T10:00:00Z",
+   "html_url": "https://github.com/o/r/actions/runs/91",
+   "id": 91,
+   "name": "CI",
+   "path": ".github/workflows/ci.yml",
+   "run_attempt": 3,
+   "status": "completed",
+   "updated_at": "2026-12-10T11:00:00Z"
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 gh-lucky-green  o/r  since 2026-12-04 (14 days)
 sampled 2 of 2 runs; 2 reran (attempt > 1), 1 inspected; requests: 4
 green only after a rerun: 1 of 1 inspected
-note: 1 rerun run skipped, its jobs could not be read
+note: partial sample, 1 rerun run skipped, its jobs could not be read
 
 WORKFLOW  JOB   FLAKES  MIN LOST  LAST SEEN   EXAMPLE
 ci.yml    test  1       1.0       2026-12-16  https://github.com/o/r/actions/runs/80/attempts/1

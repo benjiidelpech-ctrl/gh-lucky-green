@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Offline stand-in for git, used by test/run.sh only: serves `git remote get-url origin`
+# from $FAKE_GH_DIR/git_origin.txt.
+set -u
+d=${FAKE_GH_DIR:?FAKE_GH_DIR not set}
+if [ "${1:-}" = remote ] && [ "${2:-}" = get-url ] && [ "${3:-}" = origin ] && [ -f "$d/git_origin.txt" ]; then
+  cat "$d/git_origin.txt"; exit 0
+fi
+echo "error: No such remote 'origin'" >&2
+exit 2

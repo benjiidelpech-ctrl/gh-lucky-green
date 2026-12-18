@@ -1,4 +1,5 @@
 {
+  "abstain_reason": null,
   "days": 14,
   "flaky": [
     {
@@ -33,5 +34,6 @@
     "total_is_lower_bound": false
   },
   "since": "2026-12-04",
+  "verdict": "FLAKY",
   "workflow": null
 }

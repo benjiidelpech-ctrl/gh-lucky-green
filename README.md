@@ -31,13 +31,17 @@ gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE] [--max-requests
 - `--max-requests N`: API request budget (default 300). The tool stops there and says so.
 - `--json`: one JSON object with the same information.
 
-Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` usage or API error.
+Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` API or runtime error, `3` not enough
+data to say (no rerun run could be inspected: the verdict is `NOT ENOUGH DATA` with the reason, never
+`NONE FOUND`), `64` invalid option value (`--days` must be 1 to 400, `--max-requests` 1 to 5000).
+
+Without `-R`, the repository comes from the `origin` remote of the current directory (a github.com URL).
 
 ## What counts as a flake
 
 For one workflow run (one commit), a job is flaky when it ended in `failure` or `timed_out` at some
 attempt and in `success` at a later attempt. Jobs are matched by name. A job that was cancelled or
-skipped, that still fails on its last attempt, or whose name changed between attempts is not counted.
+skipped, that is still red at its last attempt (only a job that is green at the end counts), or whose name changed between attempts is not counted.
 
 "Runs green only after a rerun" counts the inspected runs that finished green although an earlier
 attempt had a failed job.
@@ -89,7 +93,8 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 
 - Reads: the GitHub REST API, through the token of your `gh` login. Three endpoints: the list of
   workflow runs, the jobs of each attempt of the runs that were rerun, and your rate limit.
-  Only `GET` requests are made.
+  Only `GET` requests are made, and no GraphQL request. Without `-R`, the repository is read from
+  `git remote get-url origin`, which makes no request at all.
 - Sends: nothing anywhere else. No telemetry, no analytics, no other host than the GitHub API that
   `gh` already talks to.
 - Stores: nothing. Intermediate data lives in a temporary directory removed on exit.
@@ -101,7 +106,8 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - Roughly a third of the budget goes to listing runs, the rest to reading rerun runs, newest first.
   A run that was attempted N times costs N requests.
 - The header always says what was looked at: `sampled N of M runs`, how many reran, how many were
-  inspected. A partial sample is flagged with a `note:` line (and `"partial": true` in JSON).
+  inspected. A partial sample is flagged with a `note:` line (and `"partial": true` in JSON). That
+  includes reruns that could not be read and attempts cut at 100 jobs.
 - Listing is the slow part: GitHub takes a few seconds per page of 100 runs.
 
 ## Limits
@@ -111,7 +117,7 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - Only reruns of the same run are seen. A flake that was "fixed" by pushing a new commit leaves no trace.
 - Jobs are matched by name between attempts. Renamed jobs and matrix entries with changing names are
   not matched. An attempt that lists no jobs cannot be judged.
-- Only the first 100 jobs of each attempt are read; the output says when that happened.
+- Only the first 100 jobs of each attempt are read; the sample is then reported as partial.
 - Minutes lost are the wall-clock duration of the failed attempts (start to completion), not billed minutes.
 - A window with zero flakes found in a partial sample does not prove there are none.
 
