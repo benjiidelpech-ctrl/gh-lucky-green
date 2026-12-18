@@ -73,11 +73,11 @@ for dir in test/cases/*/; do
 done
 
 # A saved run that was altered must be refused, not replayed.
-tamper() { # tamper NAME EXPECTED_MESSAGE SED_EXPRESSION
+tamper() { # tamper NAME EXPECTED_MESSAGE SHELL_COMMAND_RUN_IN_THE_SAVED_DIR
   n=$((n + 1))
   td=$(mktemp -d)
   env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG=/dev/null ./gh-lucky-green -R o/r --keep "$td" >/dev/null 2>&1
-  sed -e "$3" "$td/calls.tsv" >"$td/calls.new" && mv "$td/calls.new" "$td/calls.tsv"
+  (cd "$td" && eval "$3")
   t_out=$(env FAKE_GH_DIR=/nonexistent ./gh-lucky-green --from-data "$td" 2>&1)
   t_rc=$?
   rm -rf "$td"
@@ -89,8 +89,13 @@ tamper() { # tamper NAME EXPECTED_MESSAGE SED_EXPRESSION
     printf '%s\n' "$t_out" | sed 's/^/    /' | head -5
   fi
 }
-tamper altered_path "gh-lucky-green: replay data differs at call 3: saved repos/o/r/actions/runs/999/attempts/1/jobs?per_page=100, needed repos/o/r/actions/runs/101/attempts/1/jobs?per_page=100" '3s#runs/101#runs/999#'
-tamper truncated "gh-lucky-green: replay data ends after 2 calls, the run needs more" '3,$d'
+swap() { echo "sed -e '$1' calls.tsv >c.new && mv c.new calls.tsv"; }
+tamper altered_path "gh-lucky-green: replay data differs at call 3: saved repos/o/r/actions/runs/999/attempts/1/jobs?per_page=100, needed repos/o/r/actions/runs/101/attempts/1/jobs?per_page=100" "$(swap '3s#runs/101#runs/999#')"
+tamper truncated "gh-lucky-green: replay data ends after 2 calls, the run needs more" "$(swap '3,$d')"
+tamper status_200_to_403 "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.json exists and 009.err does not" "$(swap '9s#\t200#\t403#')"
+tamper err_missing "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.err is missing" "$(swap '9s#\t200#\t403#'); rm 009.json"
+tamper extra_line "gh-lucky-green: replay data has an extra line after the 9 calls the run made: line 10" "printf 'repos/o/r/extra\t200\n' >>calls.tsv"
+tamper missing_json "gh-lucky-green: replay data inconsistent at call 3: calls.tsv says 200 but 003.json is missing" "rm 003.json"
 
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no test case found" >&2

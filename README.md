@@ -30,8 +30,8 @@ gh lucky-green --from-data DIR [--json] [--sources]
 - `--days N`: runs created in the last N days (default 14).
 - `--workflow W`: one workflow, by file (`ci.yml`) or by name (`CI`).
 - `--max-requests N`: API request budget (default 300). The tool stops there and says so. The
-  `rate_limit` read, which GitHub does not count, is not part of the budget but is listed and counted
-  in `requests:`.
+  `rate_limit` read, which GitHub does not count, is not part of the budget but is counted in
+  `requests:` (and listed with `--sources`).
 - `--json`: one JSON object with the same information (it always carries the `sources`).
 - `--sources`: also list every API request made, one `source` line each (see Evidence). Without it
   the report ends with one line giving the number of requests.
@@ -55,7 +55,8 @@ attempt had a failed job.
 
 ## Evidence
 
-Every conclusion of the output can be checked against the API calls behind it.
+Every report gives the number of API calls it rests on (`requests:`). `--sources` lists them, and
+`--keep` saves their responses, so each conclusion can be checked against the calls behind it.
 
 The report starts with the header and the `verdict:` line; the rest follows.
 
@@ -138,7 +139,7 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - Reads: the GitHub REST API, through the token of your `gh` login. Three endpoints: the list of
   workflow runs, the jobs of each attempt of the runs that were rerun, and your rate limit.
   Only `GET` requests are made, and no GraphQL request (`GH_DEBUG=api` traces exactly the calls
-  listed by `--sources`). Without `-R`, the repository is read from
+  that `--sources` lists). Without `-R`, the repository is read from
   `git remote get-url origin`, which makes no request at all.
 - Sends: nothing anywhere else. No telemetry, no analytics, no other host than the GitHub API that
   `gh` already talks to.
@@ -171,8 +172,13 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 
 `bash test-fast.sh` (or `bash test/run.sh`) runs every case in `test/cases/` against a fake `gh` and JSON fixtures: no network, no token.
 For every report it also checks that the `source` lines (with `--sources`) equal the calls made, and that `--keep` followed
-by `--from-data` gives the identical output and exit code. A saved run whose `calls.tsv` was altered or cut is refused
-(exit code `2`, "replay data differs at call N").
+by `--from-data` gives the identical output and exit code. Altered saved runs are refused with exit code `2` and a message
+naming the faulty call: a path that differs from the call the run makes ("replay data differs at call N"),
+a `calls.tsv` that stops early ("replay data ends after N calls"), a line added at the end, a status that
+does not match the files (`200` without `NNN.json` or with a `NNN.err`; a failure status without
+`NNN.err` or with a `NNN.json`; "replay data inconsistent at call N"). What is not checked: the saved
+responses are not authenticated, so a JSON file rewritten consistently (and its status left as it was)
+replays without complaint.
 
 ## More
 

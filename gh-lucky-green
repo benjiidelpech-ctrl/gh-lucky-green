@@ -7,7 +7,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.3"
+VERSION="0.1.4"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -21,8 +21,8 @@ Usage: gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE]
 Finds GitHub Actions jobs that failed at one attempt of a workflow run and passed
 at a later attempt of the same run: "green by luck". For each job it reports the
 number of flakes, the minutes lost in the failed attempts, the last occurrence and
-an example run. Every report lists the API calls it rests on ("source" lines) and,
-for each flaky job, the run, the attempts and their conclusions ("evidence" lines).
+an example run. Every report gives the number of API calls it rests on (--sources lists them,
+"source" lines) and, for each flaky job, the run, the attempts and their conclusions ("evidence" lines).
 
 Options:
   -R, --repo owner/repo   repository (default: current directory's repository)
@@ -32,7 +32,7 @@ Options:
                           read is not counted
       --json              machine-readable output
       --sources           list every API request made, one "source" line each
-      --keep DIR          save the raw API responses read into DIR
+      --keep DIR          save the raw API responses read into DIR (with calls.tsv)
       --from-data DIR     replay a --keep directory offline: same output, no network
   -h, --help              this help
       --version           print version
@@ -179,6 +179,13 @@ api() {
     [ -n "$saved" ] || die "replay data ends after $((calls - 1)) calls, the run needs more"
     [ "${saved%%$'\t'*}" = "$1" ] || die "replay data differs at call $calls: saved ${saved%%$'\t'*}, needed $1"
     st=${saved#*$'\t'}
+    if [ "$st" = 200 ]; then
+      [ -f "$from_data/$seq.json" ] || die "replay data inconsistent at call $calls: calls.tsv says 200 but $seq.json is missing"
+      [ ! -f "$from_data/$seq.err" ] || die "replay data inconsistent at call $calls: calls.tsv says 200 but $seq.err exists"
+    else
+      { [ ! -f "$from_data/$seq.json" ] || [ -f "$from_data/$seq.err" ]; } || die "replay data inconsistent at call $calls: calls.tsv says $st but $seq.json exists and $seq.err does not"
+      [ -f "$from_data/$seq.err" ] || die "replay data inconsistent at call $calls: calls.tsv says $st but $seq.err is missing"
+    fi
     if [ "$st" = 200 ]; then cp "$from_data/$seq.json" "$2" || die "cannot read $from_data/$seq.json"
     else cp "$from_data/$seq.err" "$tmp/err" 2>/dev/null || : >"$tmp/err"; rc=1
     fi
@@ -393,6 +400,11 @@ if [ "$njobs" -eq 0 ]; then
   else
     basis="inspected $inspected rerun run(s) ($ids_txt): in none did a job fail at one attempt and pass at its last attempt"
   fi
+fi
+
+if [ -n "$from_data" ]; then
+  extra=$(wc -l <"$from_data/calls.tsv" | tr -d ' ')
+  [ "$extra" -le "$calls" ] || die "replay data has an extra line after the $calls calls the run made: line $((calls + 1))"
 fi
 
 if [ "$json" -eq 1 ]; then
