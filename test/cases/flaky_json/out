@@ -1,0 +1,37 @@
+{
+  "days": 14,
+  "flaky": [
+    {
+      "example_url": "https://github.com/o/r/actions/runs/102/attempts/1",
+      "flakes": 2,
+      "job": "test",
+      "last_seen": "2026-12-15",
+      "minutes_lost": 35,
+      "workflow": "ci.yml"
+    },
+    {
+      "example_url": "https://github.com/o/r/actions/runs/103/attempts/1",
+      "flakes": 1,
+      "job": "lint",
+      "last_seen": "2026-12-14",
+      "minutes_lost": 0.5,
+      "workflow": "lint.yml"
+    }
+  ],
+  "max_requests": 300,
+  "partial": false,
+  "partial_reason": null,
+  "repo": "o/r",
+  "requests": 8,
+  "runs": {
+    "green_after_rerun": 3,
+    "inspected": 3,
+    "listed": 4,
+    "rerun": 3,
+    "skipped": 0,
+    "total": 4,
+    "total_is_lower_bound": false
+  },
+  "since": "2026-12-04",
+  "workflow": null
+}

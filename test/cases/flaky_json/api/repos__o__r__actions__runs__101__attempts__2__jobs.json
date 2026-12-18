@@ -1,0 +1,23 @@
+{
+ "jobs": [
+  {
+   "completed_at": "2026-12-12T10:01:40Z",
+   "conclusion": "success",
+   "html_url": "https://github.com/o/r/actions/runs/0/job/3",
+   "id": 3,
+   "name": "build",
+   "run_attempt": 2,
+   "started_at": "2026-12-12T10:00:00Z"
+  },
+  {
+   "completed_at": "2026-12-12T10:04:40Z",
+   "conclusion": "success",
+   "html_url": "https://github.com/o/r/actions/runs/0/job/4",
+   "id": 4,
+   "name": "test",
+   "run_attempt": 2,
+   "started_at": "2026-12-12T10:00:00Z"
+  }
+ ],
+ "total_count": 2
+}

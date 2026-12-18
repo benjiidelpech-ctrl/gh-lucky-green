@@ -1,0 +1,27 @@
+{
+ "total_count": 2,
+ "workflow_runs": [
+  {
+   "conclusion": "success",
+   "created_at": "2026-12-16T10:00:00Z",
+   "html_url": "https://github.com/o/r/actions/runs/40",
+   "id": 40,
+   "name": "CI",
+   "path": ".github/workflows/ci.yml",
+   "run_attempt": 2,
+   "status": "completed",
+   "updated_at": "2026-12-16T11:00:00Z"
+  },
+  {
+   "conclusion": "success",
+   "created_at": "2026-12-11T10:00:00Z",
+   "html_url": "https://github.com/o/r/actions/runs/41",
+   "id": 41,
+   "name": "CI",
+   "path": ".github/workflows/ci.yml",
+   "run_attempt": 2,
+   "status": "completed",
+   "updated_at": "2026-12-11T11:00:00Z"
+  }
+ ]
+}

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Offline stand-in for the gh CLI, used by test/run.sh only.
+# Serves fixtures from $FAKE_GH_DIR/api: the API path (query removed, "/" -> "__")
+# names the file. For paginated lists, NAME.pN.json is tried before NAME.json.
+# NAME.err makes the call fail with that message (exit 1), like a failing gh.
+# Every requested path is appended to $FAKE_GH_LOG.
+set -u
+d=${FAKE_GH_DIR:?FAKE_GH_DIR not set}
+case "${1:-}" in
+  api)
+    full=${2#/}
+    echo "$full" >>"${FAKE_GH_LOG:-/dev/null}"
+    path=$full q=""
+    case "$full" in *\?*) q=${full#*\?}; path=${full%%\?*} ;; esac
+    page=1
+    for kv in ${q//&/ }; do
+      [ "${kv%%=*}" = page ] && page=${kv#page=}
+    done
+    base=${path//\//__}
+    for f in "$d/api/$base.p$page" "$d/api/$base"; do
+      if [ -f "$f.err" ]; then cat "$f.err" >&2; exit 1; fi
+      if [ -f "$f.json" ]; then cat "$f.json"; exit 0; fi
+    done
+    echo "gh: Not Found (HTTP 404)" >&2
+    exit 1 ;;
+  repo)
+    if [ -f "$d/repo_view.txt" ]; then cat "$d/repo_view.txt"; exit 0; fi
+    echo "fatal: not a git repository" >&2
+    exit 1 ;;
+  *)
+    echo "fake gh: unsupported: $*" >&2
+    exit 1 ;;
+esac

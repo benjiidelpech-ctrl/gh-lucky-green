@@ -1,0 +1,8 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+sampled 2 of 2 runs; 2 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 1 of 1 inspected
+note: partial sample, GitHub rate limit hit while reading run 51; wait for the reset and rerun
+
+WORKFLOW  JOB   FLAKES  MIN LOST  LAST SEEN   EXAMPLE
+ci.yml    test  1       1.0       2026-12-16  https://github.com/o/r/actions/runs/50/attempts/1
+verdict: FLAKY (1 job, 1.0 min lost)

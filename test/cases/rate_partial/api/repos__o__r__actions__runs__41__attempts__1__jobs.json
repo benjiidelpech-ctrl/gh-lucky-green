@@ -1,0 +1,14 @@
+{
+ "jobs": [
+  {
+   "completed_at": "2026-12-11T10:01:00Z",
+   "conclusion": "failure",
+   "html_url": "https://github.com/o/r/actions/runs/0/job/3",
+   "id": 3,
+   "name": "test",
+   "run_attempt": 1,
+   "started_at": "2026-12-11T10:00:00Z"
+  }
+ ],
+ "total_count": 1
+}

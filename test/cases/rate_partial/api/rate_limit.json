@@ -1,0 +1,10 @@
+{
+ "resources": {
+  "core": {
+   "limit": 5000,
+   "remaining": 8,
+   "reset": 1797567878,
+   "used": 4992
+  }
+ }
+}

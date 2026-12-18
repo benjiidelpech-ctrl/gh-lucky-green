@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)  workflow=ci.yml
+sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 3
+green only after a rerun: 1 of 1 inspected
+
+WORKFLOW  JOB   FLAKES  MIN LOST  LAST SEEN   EXAMPLE
+ci.yml    test  1       1.0       2026-12-12  https://github.com/o/r/actions/runs/60/attempts/1
+verdict: FLAKY (1 job, 1.0 min lost)

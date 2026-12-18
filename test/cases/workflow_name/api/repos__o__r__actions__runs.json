@@ -1,0 +1,27 @@
+{
+ "total_count": 2,
+ "workflow_runs": [
+  {
+   "conclusion": "success",
+   "created_at": "2026-12-12T10:00:00Z",
+   "html_url": "https://github.com/o/r/actions/runs/70",
+   "id": 70,
+   "name": "CI",
+   "path": ".github/workflows/ci.yml",
+   "run_attempt": 2,
+   "status": "completed",
+   "updated_at": "2026-12-12T11:00:00Z"
+  },
+  {
+   "conclusion": "success",
+   "created_at": "2026-12-14T10:00:00Z",
+   "html_url": "https://github.com/o/r/actions/runs/71",
+   "id": 71,
+   "name": "Lint",
+   "path": ".github/workflows/lint.yml",
+   "run_attempt": 2,
+   "status": "completed",
+   "updated_at": "2026-12-14T11:00:00Z"
+  }
+ ]
+}
