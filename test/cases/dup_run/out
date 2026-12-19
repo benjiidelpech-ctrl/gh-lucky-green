@@ -1,0 +1,9 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: FLAKY (1 job, 4.0 min lost)
+sampled 2 of 3 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 1 of 1 inspected
+
+WORKFLOW  JOB  FLAKES  MIN LOST  LAST SEEN   EXAMPLE
+ci.yml    e2e  1       4.0       2026-12-11  https://github.com/o/r/actions/runs/2007/attempts/1
+  evidence  ci.yml e2e  run 2007: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/2007/attempts/1..2/jobs]
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

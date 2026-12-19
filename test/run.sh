@@ -92,7 +92,8 @@ tamper() { # tamper NAME EXPECTED_MESSAGE SHELL_COMMAND_RUN_IN_THE_SAVED_DIR
 swap() { echo "sed -e '$1' calls.tsv >c.new && mv c.new calls.tsv"; }
 tamper altered_path "gh-lucky-green: replay data differs at call 3: saved repos/o/r/actions/runs/999/attempts/1/jobs?per_page=100, needed repos/o/r/actions/runs/101/attempts/1/jobs?per_page=100" "$(swap '3s#runs/101#runs/999#')"
 tamper truncated "gh-lucky-green: replay data ends after 2 calls, the run needs more" "$(swap '3,$d')"
-tamper status_200_to_403 "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.json exists and 009.err does not" "$(swap '9s#\t200#\t403#')"
+tamper status_200_to_403 "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.json exists" "$(swap '9s#\t200#\t403#')"
+tamper status_403_err_and_json "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.json exists" "$(swap '9s#\t200#\t403#'); echo 'gh: Forbidden (HTTP 403)' >009.err"
 tamper err_missing "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.err is missing" "$(swap '9s#\t200#\t403#'); rm 009.json"
 tamper extra_line "gh-lucky-green: replay data has an extra line after the 9 calls the run made: line 10" "printf 'repos/o/r/extra\t200\n' >>calls.tsv"
 tamper missing_json "gh-lucky-green: replay data inconsistent at call 3: calls.tsv says 200 but 003.json is missing" "rm 003.json"
