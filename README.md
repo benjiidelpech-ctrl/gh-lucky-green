@@ -151,10 +151,11 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - The tool spends at most `--max-requests` requests (default 300) and always keeps 5 requests of your
   rate limit unspent. If the limit is too low it stops with exit code `2` and tells you when it resets.
 - Roughly a third of the budget goes to listing runs, the rest to reading rerun runs, newest first.
-  A run that was attempted N times costs N requests.
+  A run that was attempted N times costs N requests, plus one more for each further page of 100
+  jobs of an attempt (and the extra pages of 30 described under Limits when GitHub answers a 5xx).
 - The header always says what was looked at: `sampled N of M runs`, how many reran, how many were
   inspected. A partial sample is flagged with a `note:` line (and `"partial": true` in JSON). That
-  includes reruns that could not be read and attempts cut at 100 jobs.
+  includes reruns that could not be read and runs the budget left half read (those are not judged).
 - Listing is the slow part: GitHub takes a few seconds per page of 100 runs.
 
 ## Limits
@@ -164,7 +165,12 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - Only reruns of the same run are seen. A flake that was "fixed" by pushing a new commit leaves no trace.
 - Jobs are matched by name between attempts. Renamed jobs and matrix entries with changing names are
   not matched. An attempt that lists no jobs cannot be judged.
-- Only the first 100 jobs of each attempt are read; the sample is then reported as partial.
+- An attempt with more than 100 jobs is read page by page until all its `total_count` jobs are in
+  (a job returned on two pages counts once). If GitHub answers a 5xx on a page of 100, that attempt is
+  read again from its first page, 30 jobs per page; if a page of 30 fails too, the run is reported as
+  skipped, never counted as healthy. A 4xx answer does not trigger this. Every request counts in
+  `--max-requests` and has its `source` line; a run whose attempts the budget could not finish is
+  reported as partly read and not judged.
 - Minutes lost are the wall-clock duration of the failed attempts (start to completion), not billed minutes.
 - A window with zero flakes found in a partial sample does not prove there are none.
 

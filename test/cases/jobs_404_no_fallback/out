@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NOT ENOUGH DATA (none of the 1 rerun runs could be inspected)
+sampled 1 of 1 runs; 1 reran (attempt > 1), 0 inspected; requests: 3
+green only after a rerun: 0 of 0 inspected
+note: partial sample, 1 rerun run skipped, its jobs could not be read
+  basis     1 rerun run(s) found but none could be read (1 skipped on an API error, the rest not reached): nothing to conclude from
+sources: 3 API calls (list them with --sources, save the raw responses with --keep DIR)

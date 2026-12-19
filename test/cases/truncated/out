@@ -1,10 +1,7 @@
 gh-lucky-green  o/r  since 2026-12-04 (14 days)
-verdict: FLAKY (1 job, 1.0 min lost)
-sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
-green only after a rerun: 1 of 1 inspected
-note: partial sample, 1 attempt(s) had more than 100 jobs, only the first 100 were read
-
-WORKFLOW  JOB  FLAKES  MIN LOST  LAST SEEN   EXAMPLE
-ci.yml    t    1       1.0       2026-12-10  https://github.com/o/r/actions/runs/92/attempts/1
-  evidence  ci.yml t  run 92: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/92/attempts/1..2/jobs]
+verdict: NOT ENOUGH DATA (none of the 1 rerun runs could be inspected)
+sampled 1 of 1 runs; 1 reran (attempt > 1), 0 inspected; requests: 4
+green only after a rerun: 0 of 0 inspected
+note: partial sample, 1 rerun run skipped, its jobs could not be read
+  basis     1 rerun run(s) found but none could be read (1 skipped on an API error, the rest not reached): nothing to conclude from
 sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

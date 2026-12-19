@@ -73,10 +73,10 @@ for dir in test/cases/*/; do
 done
 
 # A saved run that was altered must be refused, not replayed.
-tamper() { # tamper NAME EXPECTED_MESSAGE SHELL_COMMAND_RUN_IN_THE_SAVED_DIR
+tamper() { # tamper NAME EXPECTED_MESSAGE SHELL_COMMAND_RUN_IN_THE_SAVED_DIR [CASE]
   n=$((n + 1))
   td=$(mktemp -d)
-  env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG=/dev/null ./gh-lucky-green -R o/r --keep "$td" >/dev/null 2>&1
+  env FAKE_GH_DIR="$PWD/test/cases/${4:-flaky}" FAKE_GH_LOG=/dev/null ./gh-lucky-green -R o/r --keep "$td" >/dev/null 2>&1
   (cd "$td" && eval "$3")
   t_out=$(env FAKE_GH_DIR=/nonexistent ./gh-lucky-green --from-data "$td" 2>&1)
   t_rc=$?
@@ -97,6 +97,10 @@ tamper status_403_err_and_json "gh-lucky-green: replay data inconsistent at call
 tamper err_missing "gh-lucky-green: replay data inconsistent at call 9: calls.tsv says 403 but 009.err is missing" "$(swap '9s#\t200#\t403#'); rm 009.json"
 tamper extra_line "gh-lucky-green: replay data has an extra line after the 9 calls the run made: line 10" "printf 'repos/o/r/extra\t200\n' >>calls.tsv"
 tamper missing_json "gh-lucky-green: replay data inconsistent at call 3: calls.tsv says 200 but 003.json is missing" "rm 003.json"
+# A saved run that went through the 502 fallback: its failed call cannot be rewritten into something else.
+tamper fallback_502_to_404 "gh-lucky-green: replay data has an extra line after the 3 calls the run made: line 4" "$(swap '3s#\t502#\t404#')" jobs_502_then_30
+tamper fallback_502_to_200 "gh-lucky-green: replay data inconsistent at call 3: calls.tsv says 200 but 003.json is missing" "$(swap '3s#\t502#\t200#')" jobs_502_then_30
+tamper fallback_drop_page "gh-lucky-green: replay data differs at call 5: saved repos/o/r/actions/runs/11/attempts/2/jobs?per_page=100, needed repos/o/r/actions/runs/11/attempts/1/jobs?per_page=30&page=2" "$(swap '5d'; echo 'rm 005.json; mv 006.json 005.json')" jobs_502_then_30
 
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no test case found" >&2

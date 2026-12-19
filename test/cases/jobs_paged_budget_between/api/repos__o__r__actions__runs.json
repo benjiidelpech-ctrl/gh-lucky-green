@@ -1,0 +1,1 @@
+{"total_count":1,"workflow_runs":[{"conclusion":"success","created_at":"2026-12-16T10:00:00Z","html_url":"https://github.com/o/r/actions/runs/53","id":53,"name":"CI","path":".github/workflows/ci.yml","run_attempt":2,"status":"completed","updated_at":"2026-12-16T11:00:00Z"}]}

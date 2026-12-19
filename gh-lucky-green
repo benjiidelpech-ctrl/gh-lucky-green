@@ -7,7 +7,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.5"
+VERSION="0.1.6"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -171,6 +171,7 @@ fi
 # the raw response under --keep, or serves it from the --from-data directory.
 api() {
   local rc=0 st=200 seq saved
+  last_st=""
   [ "${3:-}" = free ] || used=$((used + 1))
   calls=$((calls + 1))
   seq=$(printf '%03d' "$calls")
@@ -201,6 +202,7 @@ api() {
     fi
   fi
   printf '%s\t%s\n' "$1" "$st" >>"$tmp/calls.tsv"
+  last_st=$st
   return "$rc"
 }
 
@@ -225,7 +227,8 @@ is_rate_limit() { grep -qi 'rate limit' "$tmp/err"; }
 
 partial_reason=""   # why the sample is incomplete, empty when it is not
 skipped=0
-jobs_truncated=0
+partly_read=0       # runs left unjudged because the budget ended in the middle of their attempts
+last_st=""          # HTTP status of the last API call
 
 # ------------------------------------------------------------ list runs ---
 
@@ -284,6 +287,38 @@ reran=$(wc -l <"$tmp/reran.jsonl" | tr -d ' ')
 
 # ------------------------------------------------------- read each rerun ---
 
+# read_attempt RUN_ID K : read every job of one attempt into $tmp/jobs.jsonl, 100 per page,
+# following the pages until total_count jobs are in (a job seen twice counts once). A 5xx
+# on a page of 100 restarts this attempt from its first page, 30 jobs per page.
+# Returns 0 all jobs read, 1 unreadable, 2 rate limit hit, 3 request budget reached.
+read_attempt() {
+  local id=$1 k=$2 size=100 page=1 total=0 have=0 before p
+  : >"$tmp/jobs.jsonl"
+  while :; do
+    [ "$used" -lt "$budget" ] || return 3
+    p="repos/$repo/actions/runs/$id/attempts/$k/jobs?per_page=$size"
+    [ "$page" -eq 1 ] || p="$p&page=$page"
+    if api "$p" "$tmp/att.json"; then
+      before=$have
+      total=$(jq -r '.total_count // 0' "$tmp/att.json")
+      jq -c '.jobs[] | {id, name, conclusion, started_at, completed_at}' "$tmp/att.json" >>"$tmp/jobs.jsonl"
+      jq -sc 'unique_by(.id // tojson)[]' "$tmp/jobs.jsonl" >"$tmp/jobs.uniq" && mv "$tmp/jobs.uniq" "$tmp/jobs.jsonl"
+      have=$(wc -l <"$tmp/jobs.jsonl" | tr -d ' ')
+      [ "$have" -lt "$total" ] || return 0
+      [ "$have" -gt "$before" ] || return 1   # a page with nothing new: the rest cannot be read
+      page=$((page + 1))
+    else
+      case "$last_st" in
+        5[0-9][0-9])
+          [ "$size" -eq 100 ] || return 1
+          size=30; page=1; have=0; : >"$tmp/jobs.jsonl" ;;
+        *) if is_rate_limit; then return 2; fi
+           return 1 ;;
+      esac
+    fi
+  done
+}
+
 # Per run: one record per attempt, then the flake analysis.
 analyse='
   def secs: if .started_at and .completed_at
@@ -318,22 +353,27 @@ while IFS= read -r run; do
   ok=1
   k=1
   while [ "$k" -le "$att" ]; do
-    if api "repos/$repo/actions/runs/$id/attempts/$k/jobs?per_page=100" "$tmp/att.json"; then
-      jq -c --argjson k "$k" '{attempt: $k, more: (.total_count > (.jobs | length)),
-        jobs: [.jobs[] | {name, conclusion, started_at, completed_at}]}' "$tmp/att.json" >>"$tmp/run.jsonl"
-    elif is_rate_limit; then
-      partial_reason="GitHub rate limit hit while reading run $id; wait for the reset and rerun"
-      ok=0
-      break 2
-    else
-      skipped=$((skipped + 1))
-      ok=0
-      break
-    fi
+    rc=0
+    read_attempt "$id" "$k" || rc=$?
+    case "$rc" in
+      0) jq -sc --argjson k "$k" '{attempt: $k, jobs: .}' "$tmp/jobs.jsonl" >>"$tmp/run.jsonl" ;;
+      2)
+        partial_reason="GitHub rate limit hit while reading run $id; wait for the reset and rerun"
+        ok=0
+        break 2 ;;
+      3)
+        [ -n "$partial_reason" ] || partial_reason="budget"
+        partly_read=$((partly_read + 1))
+        ok=0
+        break 2 ;;
+      *)
+        skipped=$((skipped + 1))
+        ok=0
+        break ;;
+    esac
     k=$((k + 1))
   done
   [ "$ok" -eq 1 ] || continue
-  jobs_truncated=$((jobs_truncated + $(jq -s '[.[] | select(.more)] | length' "$tmp/run.jsonl")))
   res=$(jq -sc --argjson id "$id" --argjson att "$att" --arg wf "$(jq -r '(.path // "" | split("/") | last) as $b | if $b == "" then .name else $b end' <<<"$run")" --arg url "$(jq -r .html_url <<<"$run")" \
     --arg concl "$(jq -r '.conclusion // ""' <<<"$run")" "$analyse" "$tmp/run.jsonl")
   inspected=$((inspected + 1))
@@ -373,14 +413,14 @@ case "$partial_reason" in
     fi ;;
   *) reason_text="$partial_reason" ;;
 esac
-# Runs that could not be read and attempts cut at 100 jobs also make the sample partial.
+# Runs that could not be read, or only partly before the budget ended, also make the sample partial.
 if [ "$skipped" -eq 1 ]; then
   reason_text="${reason_text:+$reason_text; }1 rerun run skipped, its jobs could not be read"
 elif [ "$skipped" -gt 1 ]; then
   reason_text="${reason_text:+$reason_text; }$skipped rerun runs skipped, their jobs could not be read"
 fi
-if [ "$jobs_truncated" -gt 0 ]; then
-  reason_text="${reason_text:+$reason_text; }$jobs_truncated attempt(s) had more than 100 jobs, only the first 100 were read"
+if [ "$partly_read" -eq 1 ]; then
+  reason_text="${reason_text:+$reason_text; }1 rerun run only partly read (request budget reached), not judged"
 fi
 
 # Which runs the verdict rests on (when nothing was found, or nothing could be said).
