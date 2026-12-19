@@ -4,6 +4,7 @@
   "cancelled_before_runner": [],
   "days": 14,
   "flaky": [],
+  "homonymous_jobs": [],
   "max_requests": 300,
   "partial": false,
   "partial_reason": null,

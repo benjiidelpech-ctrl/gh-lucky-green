@@ -17,8 +17,12 @@ a plain "sampled N of M runs" note whenever the result is partial, and no local 
 gh extension install benjiidelpech-ctrl/gh-lucky-green
 ```
 
-Requires the `gh` CLI, authenticated, with read access to the repository, and `jq` (bash and `jq`
-are the only other things it uses; `jq` comes with most systems and CI images).
+Requires the `gh` CLI, authenticated, with read access to the repository, and `jq` (`jq` comes with
+most systems and CI images). It is a bash script and also calls the usual command-line tools of
+macOS and Linux: `git` (only to read the `origin` remote when `-R` is not given), `awk`, `sed`,
+`grep`, `mktemp`, `date`, `wc`, `cut`, `tr`, `head`, `cp`, `mv`, `rm` and `mkdir`. It installs and
+downloads nothing else. The oldest `jq` it works with has not been determined: it was run with
+`jq` 1.8.2 only.
 
 ## Usage
 
@@ -27,7 +31,9 @@ gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE] [--max-requests
 gh lucky-green --from-data DIR [--json] [--sources]
 ```
 
-- `--days N`: runs created in the last N days (default 14).
+- `--days N`: runs created since the start of the calendar day (UTC) N days ago (default 14). The
+  window is therefore between N and N+1 days long, depending on the time of day; the report prints
+  the exact date (`since 2026-12-04`).
 - `--workflow W`: one workflow, by file (`ci.yml`) or by name (`CI`).
 - `--max-requests N`: API request budget (default 300). The tool stops there and says so. The
   `rate_limit` read, which GitHub does not count, is not part of the budget but is counted in
@@ -40,7 +46,8 @@ gh lucky-green --from-data DIR [--json] [--sources]
 
 Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` API or runtime error, `3` not enough
 data to say (no rerun run could be inspected: the verdict is `NOT ENOUGH DATA` with the reason, never
-`NONE FOUND`), `64` invalid option value (`--days` must be 1 to 400, `--max-requests` 1 to 5000).
+`NONE FOUND`; also when a job name is repeated within an attempt and no other flake is found, see
+"Same job name twice in one attempt"), `64` invalid option value (`--days` must be 1 to 400, `--max-requests` 1 to 5000).
 
 Without `-R`, the repository comes from the `origin` remote of the current directory (a github.com URL).
 
@@ -52,7 +59,8 @@ with or without it.
 ## What counts as a flake
 
 For one workflow run (one commit), a job is flaky when it ended in `failure` or `timed_out` at some
-attempt and in `success` at a later attempt. Jobs are matched by name. A job that was skipped, that is
+attempt and in `success` at a later attempt. Jobs are matched by name (if a name appears more than
+once in one attempt, the job is left out, see below). A job that was skipped, that is
 still red at its last attempt (only a job that is green at the end counts), or whose name changed
 between attempts is not counted. A job that was `cancelled` is never a flake: see the next section
 for the one case that is reported apart, and what is left out.
@@ -83,8 +91,46 @@ What this is not:
   or `created_at` (saved data from an older version, for instance), is not counted: the tool does not
   guess a missing field.
 
+A job can be in both lists. If a job is cancelled before a runner at attempt 1, `failure` at attempt 2
+and `success` at attempt 3, it is a flake (the failed attempt 2 counts in `FLAKES` and `MIN LOST`) and
+it is also in this list (the queue time of attempt 1 counts in `MIN WAITING`). The two figures count
+different attempts of the same job, so they are never added together: `MIN LOST` is the time the failed
+attempts ran, `MIN WAITING` is the time the cancelled attempts waited without a runner, added up over
+all those attempts.
+
 In `--json` the list is `cancelled_before_runner` (always present, `[]` when empty), with `runs`,
-`minutes_waiting`, `last_seen`, `example_url` and `evidence` for each job. Nothing else changed.
+`minutes_waiting`, `last_seen`, `example_url` and `evidence` for each job.
+
+## Same job name twice in one attempt
+
+Attempts are paired by job name. When one attempt of a run holds two jobs with the same name (two
+reusable-workflow calls, for instance), the tool cannot tell which job of the next attempt is the
+rerun of which, so it does not guess: that name, in that run, is left out of the flakes, out of the
+cancelled list and out of the minutes, and it is not counted in `green only after a rerun`. It is
+said apart, naming the run and the attempts:
+
+```
+same job name more than once in one attempt, so its attempts cannot be paired: 1 job name left out of the flakes, the cancelled list and the minutes
+  homonym   ci.yml t  run 1: 2 jobs with this name in attempts 1, 2  [https://github.com/o/r/actions/runs/1]
+```
+
+If no other flake is found, the verdict is `NOT ENOUGH DATA` (exit code `3`), never `NONE FOUND`,
+because a run that could not be judged is not a run without a flake. If another flake is found, the
+verdict is `FLAKY` as usual and the left-out names are still listed. The result does not depend on
+the order in which GitHub returns the jobs. The same record read twice (same job `id` on two pages)
+is not a repeated name and counts once.
+
+In `--json` the key `homonymous_jobs` (always present, `[]` when empty) lists, for each name, its
+`runs` with `run_id`, `run_url`, `attempts` and `count`. Compared with 0.1.7 this key is the only
+new one; in a report with no other flake the existing `verdict` becomes `NOT_ENOUGH_DATA`, with
+`abstain_reason` filled and `basis` explaining it.
+
+## Text from the repository
+
+Job names, workflow names and API error messages come from other people. In the text report, in
+`--sources`, in progress lines and in error messages, control characters, terminal escape sequences,
+line breaks and bidirectional overrides are replaced by `?`; `--json` keeps the original value,
+correctly escaped.
 
 ## Evidence
 

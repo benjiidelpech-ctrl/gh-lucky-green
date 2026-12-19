@@ -1,0 +1,14 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: FLAKY (1 job, 10.0 min lost)
+sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 1 of 1 inspected
+
+WORKFLOW             JOB               FLAKES  MIN LOST  LAST SEEN   EXAMPLE
+W?[1mF?fake2: x.yml  f?g?[2J?fake3: y  1       10.0      2026-12-13  https://github.com/o/r/actions/runs/1/attempts/1
+  evidence  W?[1mF?fake2: x.yml f?g?[2J?fake3: y  run 1: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/1/attempts/1..2/jobs]
+cancelled before a runner started, then green on a rerun: 1 job, 10.0 min waiting (not flakes, not in the verdict: the cause is not known, a person can also cancel a queued job)
+
+WORKFLOW             JOB                                 RUNS  MIN WAITING  LAST SEEN   EXAMPLE
+W?[1mF?fake2: x.yml  a?b?[31mRED?]0;pwn? ??fake: line ?  1     10.0         2026-12-13  https://github.com/o/r/actions/runs/1/attempts/1
+  unstarted evidence  W?[1mF?fake2: x.yml a?b?[31mRED?]0;pwn? ??fake: line ?  run 1: attempt 1 cancelled (no runner, no step) -> attempt 2 success  [GET repos/o/r/actions/runs/1/attempts/1..2/jobs]
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

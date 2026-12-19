@@ -10,7 +10,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.7"
+VERSION="0.1.8"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -26,12 +26,16 @@ at a later attempt of the same run: "green by luck". For each job it reports the
 number of flakes, the minutes lost in the failed attempts, the last occurrence and
 an example run. A separate list shows the jobs that were cancelled before any runner
 started and were green at their last attempt, with the time they waited: it is not
-counted as flakes and does not change the verdict or the exit code. Every report gives the number of API calls it rests on (--sources lists them,
+counted as flakes and does not change the verdict or the exit code. A job name that appears
+more than once in one attempt of a run cannot be paired between attempts: it is left out of both
+lists and of the minutes, named apart, and a report with no other flake is NOT ENOUGH DATA (3), not
+NONE FOUND. Every report gives the number of API calls it rests on (--sources lists them,
 "source" lines) and, for each flaky job, the run, the attempts and their conclusions ("evidence" lines).
 
 Options:
   -R, --repo owner/repo   repository (default: current directory's repository)
-      --days N            look at runs created in the last N days (default 14)
+      --days N            runs created since the start (UTC) of the day N days ago, so the window
+                          is between N and N+1 days long (default 14); the report prints the date
       --workflow W        only this workflow: a name ("CI") or a file ("ci.yml")
       --max-requests N    API request budget (default 300); the free rate_limit
                           read is not counted
@@ -43,15 +47,27 @@ Options:
       --version           print version
 
 Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
-            3 not enough data to say (no rerun run inspected), 64 invalid option value.
+            3 not enough data to say (no rerun run inspected, or a job name repeated within an
+            attempt and no other flake found), 64 invalid option value.
+
+Text from the repository (job and workflow names, error messages) is shown with control
+characters and terminal escape sequences replaced by "?"; --json keeps the original value.
 
 Progress goes to stderr when it is a terminal (LUCKY_GREEN_PROGRESS=1 forces it, 0 turns it
 off); stdout and --json are the same with or without it.
 EOF
 }
 
+# Text that comes from the repository (job and workflow names, titles, API errors) or from the
+# command line is untrusted: control characters, terminal escape sequences and bidirectional
+# overrides become "?" (newline excepted: it ends a line). Same rule as gh-late-commits.
+SAN='def san: if type=="string" then gsub("[\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?") else . end;'
+clean_str() { # one string on one line: a newline is a control character too
+  if command -v jq >/dev/null 2>&1; then printf '%s' "$1" | jq -Rrs "$SAN"' san'; else printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?'; fi
+}
+
 die() {
-  echo "$NAME: $*" >&2
+  echo "$NAME: $(clean_str "$*")" >&2
   exit 2
 }
 
@@ -119,7 +135,7 @@ fi
 
 bounded() { # bounded NAME VALUE MIN MAX
   case "$2" in '' | *[!0-9]*) ;; *) [ "${#2}" -le 6 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && return 0 ;; esac
-  echo "$NAME: $1 must be between $3 and $4, got: $2" >&2
+  echo "$NAME: $1 must be between $3 and $4, got: $(clean_str "$2")" >&2
   exit 64
 }
 bounded --days "$days" 1 400
@@ -169,7 +185,7 @@ progress() {
     0) return 0 ;;
     *) [ -t 2 ] || return 0 ;;
   esac
-  echo "$NAME: $*" >&2
+  echo "$NAME: $(clean_str "$*")" >&2
 }
 
 # table : align tab-separated rows read on stdin, the last column left as it is.
@@ -355,9 +371,15 @@ analyse='
             then ((.completed_at | fromdate) - (.started_at | fromdate)) else 0 end;
   def bad: . == "failure" or . == "timed_out";
   def wait: if .cr and .end then ([((.end | fromdate) - (.cr | fromdate)), 0] | max) else 0 end;
-  [.[] | .attempt as $a | .jobs[] | {a: $a, name, c: .conclusion, s: secs, end: .completed_at,
+  # The same name more than once in one attempt: the attempts of that name cannot be paired.
+  [.[] | .attempt as $a | (.jobs | group_by(.name)[] | select(length > 1) | {name: .[0].name, a: $a, n: length})] as $dups
+  | ($dups | map(.name) | unique) as $dn
+  | [.[] | .attempt as $a | .jobs[] | .name as $x | select($dn | any(. == $x) | not)
+     | {a: $a, name, c: .conclusion, s: secs, end: .completed_at,
      cr: .created_at, nr: (.nr // false)}] as $js
   | {gar: ($concl == "success" and ([$js[] | select(.c | bad)] | length) > 0),
+     homonyms: [ $dups | group_by(.name)[] | {workflow: $wf, job: .[0].name, run_id: $id, run_url: $url,
+                 attempts: (map(.a) | sort), count: (map(.n) | max)} ],
      flakes: [ $js | group_by(.name)[] | . as $j
        | select(($j | max_by(.a) | .c) == "success")
        | ($j | max_by(.a) | .a) as $last
@@ -382,6 +404,7 @@ analyse='
 
 : >"$tmp/flakes.jsonl"
 : >"$tmp/unstarted.jsonl"
+: >"$tmp/homonyms.jsonl"
 inspected=0
 : >"$tmp/inspected.ids"
 green_after=0
@@ -425,6 +448,7 @@ while IFS= read -r run; do
   [ "$(jq -r .gar <<<"$res")" = true ] && green_after=$((green_after + 1))
   jq -c '.flakes[]' <<<"$res" >>"$tmp/flakes.jsonl"
   jq -c '.unstarted[]' <<<"$res" >>"$tmp/unstarted.jsonl"
+  jq -c '.homonyms[]' <<<"$res" >>"$tmp/homonyms.jsonl"
   progress "read $inspected of $reran rerun runs (run $id, $att attempts), $used requests used of $budget"
 done <"$tmp/reran.jsonl"
 
@@ -456,6 +480,16 @@ jq -sc --arg repo "$repo" '
          last_seen: (.last[0:10]), example_url, evidence,
          min_txt: ((.secs / 60 * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")})' \
   "$tmp/unstarted.jsonl" >"$tmp/unst.json"
+# Job names repeated within one attempt: left out of both lists and of the minutes, said apart.
+jq -sc '
+  group_by([.workflow, .job])
+  | map({workflow: .[0].workflow, job: .[0].job,
+         runs: (sort_by(-.run_id) | map({run_id, run_url, attempts, count}))})
+  | sort_by([.workflow, .job])' "$tmp/homonyms.jsonl" >"$tmp/hom.json"
+nhom=$(jq 'length' "$tmp/hom.json")
+hom_nruns=$(jq '[.[].runs[].run_id] | unique | length' "$tmp/hom.json")
+hom_noun="run"; [ "$hom_nruns" -gt 1 ] && hom_noun="runs"
+hom_runs=$(jq -r '[.[].runs[].run_id] | unique | sort | reverse | (.[0:10] | map(tostring) | join(", ")) + (if length > 10 then ", and \(length - 10) more" else "" end)' "$tmp/hom.json")
 nunst=$(jq 'length' "$tmp/unst.json")
 waited=$(jq '[.[].minutes_waiting] | add // 0' "$tmp/unst.json")
 njobs=$(jq 'length' "$tmp/agg.json")
@@ -494,6 +528,8 @@ if [ "$njobs" -eq 0 ] && [ "$inspected" -eq 0 ]; then
   elif [ "$reran" -eq 0 ]; then abstain="no rerun run in the sample"
   else abstain="none of the $reran rerun runs could be inspected"
   fi
+elif [ "$njobs" -eq 0 ] && [ "$nhom" -gt 0 ]; then
+  abstain="same job name more than once in one attempt of $hom_noun $hom_runs, attempts cannot be paired"
 fi
 basis=""
 if [ "$njobs" -eq 0 ]; then
@@ -501,6 +537,7 @@ if [ "$njobs" -eq 0 ]; then
     case "$abstain" in
       "no run in the window") basis="no workflow run was created in the window, so there is nothing to conclude from" ;;
       "no rerun run in the sample") basis="$listed run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from" ;;
+      "same job name"*) basis="inspected $inspected rerun run(s), but in $hom_noun $hom_runs a job name appears more than once in one attempt, so those jobs were left out; no other flake found: nothing to conclude from" ;;
       *) basis="$reran rerun run(s) found but none could be read ($skipped skipped on an API error, the rest not reached): nothing to conclude from" ;;
     esac
   else
@@ -521,7 +558,7 @@ if [ "$json" -eq 1 ]; then
     --arg abstain "$abstain" --argjson njobs "$njobs" --argjson calls "$calls" --arg basis "$basis" \
     --slurpfile ids "$tmp/inspected.ids" \
     --rawfile calltsv "$tmp/calls.tsv" \
-    --slurpfile agg "$tmp/agg.json" --slurpfile unst "$tmp/unst.json" '
+    --slurpfile agg "$tmp/agg.json" --slurpfile unst "$tmp/unst.json" --slurpfile hom "$tmp/hom.json" '
     {repo: $repo, days: $days, since: $since, workflow: (if $wf == "" then null else $wf end),
      max_requests: $max, requests: $calls,
      partial: ($reason != ""), partial_reason: (if $reason == "" then null else $reason end),
@@ -534,9 +571,10 @@ if [ "$json" -eq 1 ]; then
      verdict: (if $njobs > 0 then "FLAKY" elif $abstain != "" then "NOT_ENOUGH_DATA" else "NONE_FOUND" end),
      abstain_reason: (if $abstain == "" then null else $abstain end),
      flaky: ($agg[0] | map(del(.min_txt))),
-     cancelled_before_runner: ($unst[0] | map(del(.min_txt)))}'
+     cancelled_before_runner: ($unst[0] | map(del(.min_txt))),
+     homonymous_jobs: $hom[0]}'
 else
-  if [ "$njobs" -gt 0 ]; then
+ if [ "$njobs" -gt 0 ]; then
     lost_txt=$(jq -nr --argjson l "$lost" '(($l * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")')
     noun="jobs"
     [ "$njobs" -eq 1 ] && noun="job"
@@ -546,25 +584,25 @@ else
   else
     verdict_line="verdict: NONE FOUND"
   fi
-  head="$NAME  $repo  since $since ($days days)"
-  [ -n "$workflow" ] && head="$head  workflow=$workflow"
+  head="$NAME  $(clean_str "$repo")  since $since ($days days)"
+  [ -n "$workflow" ] && head="$head  workflow=$(clean_str "$workflow")"
   echo "$head"
   echo "$verdict_line"
   total_txt=$total
   [ "$total_lb" = true ] && total_txt="$total+"
   echo "sampled $listed of $total_txt runs; $reran reran (attempt > 1), $inspected inspected; requests: $calls"
   echo "green only after a rerun: $green_after of $inspected inspected"
-  [ -n "$reason_text" ] && echo "note: partial sample, $reason_text"
+  [ -n "$reason_text" ] && echo "note: partial sample, $(clean_str "$reason_text")"
   if [ "$njobs" -gt 0 ]; then
     echo
     {
       printf 'WORKFLOW\tJOB\tFLAKES\tMIN LOST\tLAST SEEN\tEXAMPLE\n'
-      jq -r '.[] | [.workflow, .job, (.flakes | tostring), .min_txt, .last_seen, .example_url] | @tsv' "$tmp/agg.json"
+      jq -r "$SAN"' .[] | [(.workflow | san), (.job | san), (.flakes | tostring), .min_txt, .last_seen, (.example_url | san)] | @tsv' "$tmp/agg.json"
     } | table
-    jq -r '.[] | .workflow as $w | .job as $j | .evidence[]
+    jq -r "$SAN"' .[] | (.workflow | san) as $w | (.job | san) as $j | .evidence[]
       | "  evidence  \($w) \($j)  run \(.run_id): "
-        + (.attempts | map("attempt \(.attempt) \(.conclusion)") | join(" -> "))
-        + "  [\(.source)]"' "$tmp/agg.json"
+        + (.attempts | map("attempt \(.attempt) \(.conclusion | san)") | join(" -> "))
+        + "  [\(.source | san)]"' "$tmp/agg.json"
   fi
   [ -z "$basis" ] || echo "  basis     $basis"
   if [ "$nunst" -gt 0 ]; then
@@ -575,12 +613,21 @@ else
     echo
     {
       printf 'WORKFLOW\tJOB\tRUNS\tMIN WAITING\tLAST SEEN\tEXAMPLE\n'
-      jq -r '.[] | [.workflow, .job, (.runs | tostring), .min_txt, .last_seen, .example_url] | @tsv' "$tmp/unst.json"
+      jq -r "$SAN"' .[] | [(.workflow | san), (.job | san), (.runs | tostring), .min_txt, .last_seen, (.example_url | san)] | @tsv' "$tmp/unst.json"
     } | table
-    jq -r '.[] | .workflow as $w | .job as $j | .evidence[]
+    jq -r "$SAN"' .[] | (.workflow | san) as $w | (.job | san) as $j | .evidence[]
       | "  unstarted evidence  \($w) \($j)  run \(.run_id): "
-        + (.attempts | map("attempt \(.attempt) \(.conclusion)" + (if .no_runner then " (no runner, no step)" else "" end)) | join(" -> "))
-        + "  [\(.source)]"' "$tmp/unst.json"
+        + (.attempts | map("attempt \(.attempt) \(.conclusion | san)" + (if .no_runner then " (no runner, no step)" else "" end)) | join(" -> "))
+        + "  [\(.source | san)]"' "$tmp/unst.json"
+  fi
+  if [ "$nhom" -gt 0 ]; then
+    noun="job names"
+    [ "$nhom" -eq 1 ] && noun="job name"
+    echo "same job name more than once in one attempt, so its attempts cannot be paired: $nhom $noun left out of the flakes, the cancelled list and the minutes"
+    jq -r "$SAN"' .[] | (.workflow | san) as $w | (.job | san) as $j | .runs[]
+      | "  homonym   \($w) \($j)  run \(.run_id): " + (if .count == 2 then "2 jobs" else "\(.count) jobs" end)
+        + " with this name in attempt\(if (.attempts | length) > 1 then "s" else "" end) "
+        + (.attempts | map(tostring) | join(", ")) + "  [\(.run_url | san)]"' "$tmp/hom.json"
   fi
   if [ "$sources" -eq 1 ]; then
     awk -F'\t' '{ printf "  source    GET %s -> %s\n", $1, $2 }' "$tmp/calls.tsv"

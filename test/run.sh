@@ -31,6 +31,14 @@ for dir in test/cases/*/; do
     diff <(printf '%s\n' "$want_out") <(printf '%s\n' "$got_out") | sed 's/^/    /' | head -20
   fi
 
+  # No control byte other than the newline may reach a terminal, whatever the fixture holds.
+  n=$((n + 1))
+  case "$got_out" in
+    *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*)
+      failed=$((failed + 1)); echo "FAIL $name:no_control_byte" ;;
+    *) echo "PASS $name:no_control_byte" ;;
+  esac
+
   # A report (not an error) must carry one source line per API call made, and must be
   # replayable offline from the data it kept, with identical output and exit code.
   case "$got_out" in
@@ -134,6 +142,37 @@ old_json=$(env FAKE_GH_DIR=/nonexistent ./gh-lucky-green --from-data "$od" --jso
 rm -rf "$od"
 [ "$old_rc" = 1 ] && [ "${old_out#*verdict: FLAKY (2 jobs, 10.2 min lost)}" != "$old_out" ] && [ "${old_out#*cancelled before}" = "$old_out" ] &&
   [ "$(printf '%s' "$old_json" | jq -c '.cancelled_before_runner')" = "[]" ]; check "replay:old_data_without_new_fields" $?
+
+# Text that comes from the repository (job names, workflow names, error messages) is untrusted:
+# control characters and escape sequences become "?" in the text report (also with --sources,
+# progress and error messages on stderr); --json keeps the value, correctly escaped.
+cc="env FAKE_GH_DIR=$PWD/test/cases/control_chars FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000"
+for extra in "" "--sources"; do
+  # shellcheck disable=SC2086
+  c_out=$($cc LUCKY_GREEN_PROGRESS=1 ./gh-lucky-green -R o/r $extra 2>&1)
+  case "$c_out" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) bad=1 ;; *) bad=0 ;; esac
+  [ "$bad" = 0 ]; check "control:no_control_byte_in_text${extra:+_sources}" $?
+  printf '%s\n' "$c_out" | grep -qE '^fake'; [ $? -ne 0 ]; check "control:no_fake_line${extra:+_sources}" $?
+done
+c_json=$($cc ./gh-lucky-green -R o/r --json 2>&1)
+[ "$(printf '%s' "$c_json" | jq -r '.flaky[0].job')" = "$(printf 'f\tg\033[2J\nfake3: y')" ] &&
+  [ "$(printf '%s' "$c_json" | jq -r '.flaky[0].workflow')" = "$(printf 'W\033[1mF\nfake2: x.yml')" ]; check "control:json_keeps_original" $?
+bad_arg=$(./gh-lucky-green -R o/r --days $'1\033[2J\nfake: x' 2>&1)
+case "$bad_arg" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) bad=1 ;; *) bad=0 ;; esac
+[ "$bad" = 0 ] && [ "${bad_arg#*gh-lucky-green: --days must be}" != "$bad_arg" ]; check "control:no_control_byte_in_error" $?
+
+bad_dir=$(./gh-lucky-green --from-data $'/nonexistent\033[2J\nfake: x' 2>&1)
+case "$bad_dir" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) bad=1 ;; *) bad=0 ;; esac
+[ "$bad" = 0 ] && [ "${bad_dir#*cannot read a saved run in}" != "$bad_dir" ]; check "control:no_control_byte_in_die" $?
+
+# The same job name twice in one attempt cannot be paired: the answer must not depend on the order of the ids.
+hp="env FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000"
+h1=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_only" ./gh-lucky-green -R o/r 2>&1); h1rc=$?
+h2=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_reversed" ./gh-lucky-green -R o/r 2>&1); h2rc=$?
+[ "$h1" = "$h2" ] && [ "$h1rc" = "$h2rc" ]; check "homonym:order_independent" $?
+j1=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_only" ./gh-lucky-green -R o/r --json 2>&1)
+j2=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_reversed" ./gh-lucky-green -R o/r --json 2>&1)
+[ "$j1" = "$j2" ]; check "homonym:order_independent_json" $?
 
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no test case found" >&2

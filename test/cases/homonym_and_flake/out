@@ -1,0 +1,11 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: FLAKY (1 job, 10.0 min lost)
+sampled 2 of 2 runs; 2 reran (attempt > 1), 2 inspected; requests: 6
+green only after a rerun: 1 of 2 inspected
+
+WORKFLOW  JOB    FLAKES  MIN LOST  LAST SEEN   EXAMPLE
+ci.yml    build  1       10.0      2026-12-13  https://github.com/o/r/actions/runs/2/attempts/1
+  evidence  ci.yml build  run 2: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/2/attempts/1..2/jobs]
+same job name more than once in one attempt, so its attempts cannot be paired: 1 job name left out of the flakes, the cancelled list and the minutes
+  homonym   ci.yml t  run 1: 2 jobs with this name in attempts 1, 2  [https://github.com/o/r/actions/runs/1]
+sources: 6 API calls (list them with --sources, save the raw responses with --keep DIR)

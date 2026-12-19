@@ -1,0 +1,8 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NOT ENOUGH DATA (same job name more than once in one attempt of run 1, attempts cannot be paired)
+sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 0 of 1 inspected
+  basis     inspected 1 rerun run(s), but in run 1 a job name appears more than once in one attempt, so those jobs were left out; no other flake found: nothing to conclude from
+same job name more than once in one attempt, so its attempts cannot be paired: 1 job name left out of the flakes, the cancelled list and the minutes
+  homonym   ci.yml t  run 1: 2 jobs with this name in attempts 1, 2  [https://github.com/o/r/actions/runs/1]
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)
