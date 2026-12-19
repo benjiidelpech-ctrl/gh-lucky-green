@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NOT ENOUGH DATA (read incomplete: 1 of 2 rerun runs not read (the request budget of 4 was reached); raise --max-requests)
+sampled 2 of 2 runs; 2 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 0 of 1 inspected
+note: partial sample, request budget of 4 reached; raise --max-requests for a fuller picture
+  basis     inspected 1 of 2 rerun run(s) and found no flake, but the read stopped early: a flake may be in what was not read, nothing to conclude from
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

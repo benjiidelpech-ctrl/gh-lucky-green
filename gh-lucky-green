@@ -10,7 +10,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.8"
+VERSION="0.1.9"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -47,11 +47,14 @@ Options:
       --version           print version
 
 Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
-            3 not enough data to say (no rerun run inspected, or a job name repeated within an
-            attempt and no other flake found), 64 invalid option value.
+            3 not enough data to say (no rerun run inspected, a read cut short by an error, the
+            request budget or the rate limit with no flake found, a workflow filter that matches
+            nothing, or a job name repeated within an attempt and no other flake found),
+            64 invalid option value.
 
 Text from the repository (job and workflow names, error messages) is shown with control
-characters and terminal escape sequences replaced by "?"; --json keeps the original value.
+characters, NUL, terminal escape sequences and invisible marks replaced by "?"; --json keeps the
+original value.
 
 Progress goes to stderr when it is a terminal (LUCKY_GREEN_PROGRESS=1 forces it, 0 turns it
 off); stdout and --json are the same with or without it.
@@ -61,7 +64,7 @@ EOF
 # Text that comes from the repository (job and workflow names, titles, API errors) or from the
 # command line is untrusted: control characters, terminal escape sequences and bidirectional
 # overrides become "?" (newline excepted: it ends a line). Same rule as gh-late-commits.
-SAN='def san: if type=="string" then gsub("[\u0001-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"; "?") else . end;'
+SAN='def san: if type=="string" then gsub("[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\udb40\udc00-\udb40\udc7f]"; "?") else . end;'
 clean_str() { # one string on one line: a newline is a control character too
   if command -v jq >/dev/null 2>&1; then printf '%s' "$1" | jq -Rrs "$SAN"' san'; else printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?'; fi
 }
@@ -329,6 +332,8 @@ listed=$(wc -l <"$tmp/runs.jsonl" | tr -d ' ')
 # Reran runs (attempt > 1), optionally restricted to a workflow name.
 jq -c --arg w "$wf_name" 'select(.run_attempt > 1 and ($w == "" or .name == $w))' "$tmp/runs.jsonl" >"$tmp/reran.jsonl"
 reran=$(wc -l <"$tmp/reran.jsonl" | tr -d ' ')
+# A workflow name that no listed run carries: say so, instead of "no rerun".
+wf_seen=$(jq -s --arg w "$wf_name" '[.[] | select(.name == $w)] | length' "$tmp/runs.jsonl")
 
 # ------------------------------------------------------- read each rerun ---
 
@@ -441,7 +446,7 @@ while IFS= read -r run; do
     k=$((k + 1))
   done
   [ "$ok" -eq 1 ] || continue
-  res=$(jq -sc --argjson id "$id" --argjson att "$att" --arg wf "$(jq -r '(.path // "" | split("/") | last) as $b | if $b == "" then .name else $b end' <<<"$run")" --arg url "$(jq -r .html_url <<<"$run")" \
+  res=$(jq -sc --argjson id "$id" --argjson att "$att" --argjson wf "$(jq -c '(.path // "" | split("/") | last) as $b | if $b == "" then .name else $b end' <<<"$run")" --argjson url "$(jq -c .html_url <<<"$run")" \
     --arg concl "$(jq -r '.conclusion // ""' <<<"$run")" "$analyse" "$tmp/run.jsonl")
   inspected=$((inspected + 1))
   echo "$id" >>"$tmp/inspected.ids"
@@ -521,12 +526,37 @@ fi
 # Which runs the verdict rests on (when nothing was found, or nothing could be said).
 ids_txt=$(jq -Rsr 'split("\n") | map(select(length > 0)) | (.[0:10] | join(", ")) + (if length > 10 then ", and \(length - 10) more" else "" end)' "$tmp/inspected.ids")
 
+# Runs that were reran but not judged, and a run list that stopped on the budget or the rate limit.
+unread=$((reran - inspected))
+[ "$unread" -ge 0 ] || unread=0
+cut_short=0
+case "$partial_reason" in budget | "GitHub rate limit"*) cut_short=1 ;; esac
+
 # Verdict: with no rerun run inspected the tool cannot say anything, so it abstains.
 abstain=""
 if [ "$njobs" -eq 0 ] && [ "$inspected" -eq 0 ]; then
   if [ "$listed" -eq 0 ]; then abstain="no run in the window"
+  elif [ -n "$wf_name" ] && [ "$wf_seen" -eq 0 ]; then abstain="no run of a workflow named \"$wf_name\" among the $listed runs listed; give the name as GitHub shows it, or a file name such as ci.yml"
   elif [ "$reran" -eq 0 ]; then abstain="no rerun run in the sample"
   else abstain="none of the $reran rerun runs could be inspected"
+  fi
+elif [ "$njobs" -eq 0 ] && { [ "$unread" -gt 0 ] || [ "$cut_short" -eq 1 ]; }; then
+  # Nothing found, but part of what should have been read was not: "none found" would be a claim
+  # about runs the tool never saw. A sample the user bounded (--days) or GitHub bounded (1000 runs)
+  # is not this case; it is described in the note and keeps its verdict.
+  why=""
+  [ "$skipped" -gt 0 ] && why="${why:+$why, }$skipped could not be read after an API error"
+  { [ "$partly_read" -gt 0 ] || [ "$partial_reason" = budget ]; } && why="${why:+$why, }the request budget of $budget was reached"
+  case "$partial_reason" in "GitHub rate limit"*) why="${why:+$why, }GitHub rate limit hit" ;; esac
+  todo="run it again"
+  case "$partial_reason" in
+    budget) if [ "$rate_bound" -eq 1 ]; then todo="wait for the rate limit reset at $reset and run it again"; else todo="raise --max-requests"; fi ;;
+    "GitHub rate limit"*) todo="wait for the rate limit reset and run it again" ;;
+  esac
+  if [ "$unread" -gt 0 ]; then
+    abstain="read incomplete: $unread of $reran rerun runs not read ($why); $todo"
+  else
+    abstain="read incomplete: the list of runs stopped early ($why); $todo"
   fi
 elif [ "$njobs" -eq 0 ] && [ "$nhom" -gt 0 ]; then
   abstain="same job name more than once in one attempt of $hom_noun $hom_runs, attempts cannot be paired"
@@ -536,7 +566,9 @@ if [ "$njobs" -eq 0 ]; then
   if [ -n "$abstain" ]; then
     case "$abstain" in
       "no run in the window") basis="no workflow run was created in the window, so there is nothing to conclude from" ;;
+      "no run of a workflow named"*) basis="$listed run(s) listed, none belongs to a workflow named as asked: the filter matches nothing, so this says nothing about that workflow" ;;
       "no rerun run in the sample") basis="$listed run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from" ;;
+      "read incomplete"*) basis="inspected $inspected of $reran rerun run(s) and found no flake, but the read stopped early: a flake may be in what was not read, nothing to conclude from" ;;
       "same job name"*) basis="inspected $inspected rerun run(s), but in $hom_noun $hom_runs a job name appears more than once in one attempt, so those jobs were left out; no other flake found: nothing to conclude from" ;;
       *) basis="$reran rerun run(s) found but none could be read ($skipped skipped on an API error, the rest not reached): nothing to conclude from" ;;
     esac
@@ -580,7 +612,7 @@ else
     [ "$njobs" -eq 1 ] && noun="job"
     verdict_line="verdict: FLAKY ($njobs $noun, $lost_txt min lost)"
   elif [ -n "$abstain" ]; then
-    verdict_line="verdict: NOT ENOUGH DATA ($abstain)"
+    verdict_line="verdict: NOT ENOUGH DATA ($(clean_str "$abstain"))"
   else
     verdict_line="verdict: NONE FOUND"
   fi
@@ -630,7 +662,7 @@ else
         + (.attempts | map(tostring) | join(", ")) + "  [\(.run_url | san)]"' "$tmp/hom.json"
   fi
   if [ "$sources" -eq 1 ]; then
-    awk -F'\t' '{ printf "  source    GET %s -> %s\n", $1, $2 }' "$tmp/calls.tsv"
+    jq -Rr "$SAN"' split("\t") as $f | "  source    GET \($f[0] | san) -> \($f[1] | san)"' "$tmp/calls.tsv"
   else
     echo "sources: $calls API calls (list them with --sources, save the raw responses with --keep DIR)"
   fi

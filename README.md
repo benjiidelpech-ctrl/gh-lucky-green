@@ -45,7 +45,8 @@ gh lucky-green --from-data DIR [--json] [--sources]
 - `--from-data DIR`: replay a saved `--keep` directory, offline. Only `--json` and `--sources` can be added.
 
 Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` API or runtime error, `3` not enough
-data to say (no rerun run could be inspected: the verdict is `NOT ENOUGH DATA` with the reason, never
+data to say (no rerun run could be inspected, or the read was incomplete and nothing was found, see
+"An incomplete read is not NONE FOUND"; the verdict is `NOT ENOUGH DATA` with the reason, never
 `NONE FOUND`; also when a job name is repeated within an attempt and no other flake is found, see
 "Same job name twice in one attempt"), `64` invalid option value (`--days` must be 1 to 400, `--max-requests` 1 to 5000).
 
@@ -64,6 +65,12 @@ once in one attempt, the job is left out, see below). A job that was skipped, th
 still red at its last attempt (only a job that is green at the end counts), or whose name changed
 between attempts is not counted. A job that was `cancelled` is never a flake: see the next section
 for the one case that is reported apart, and what is left out.
+
+A job that has a `needs:` list of the other jobs and `if: always()` (a "final" job that gates a merge)
+turns red when any of them is only cancelled, and it then shows up in the list of unstable jobs under
+its own name. On a repository with such a job, queue cancellations alone can give `FLAKY` and exit
+code `1`, while the section below says that a report made only of cancellations is `NONE FOUND`
+and exits `0`: look at the `evidence` line of that job and at the jobs it waits for.
 
 "Runs green only after a rerun" counts the inspected runs that finished green although an earlier
 attempt had a failed job.
@@ -125,12 +132,37 @@ In `--json` the key `homonymous_jobs` (always present, `[]` when empty) lists, f
 new one; in a report with no other flake the existing `verdict` becomes `NOT_ENOUGH_DATA`, with
 `abstain_reason` filled and `basis` explaining it.
 
+## An incomplete read is not NONE FOUND
+
+The tool can say `NONE FOUND` only about runs it read. If a rerun run could not be read (an API
+error that the fallback to pages of 30 did not cure), if the request budget or the rate limit stopped
+the work before every rerun run was read, or before every run was listed, then:
+
+- with at least one flake already proved: `FLAKY`, exit code `1`, unchanged, with the `note: partial sample` line;
+- with no flake: `NOT ENOUGH DATA`, exit code `3` (text and JSON `NOT_ENOUGH_DATA`), and the verdict line
+  says how many rerun runs were not read, why, and what to do: run again, or raise `--max-requests`,
+  or wait for the rate limit reset.
+
+A sample that is bounded by the question is not an incomplete read: `--days`, `--workflow`, and the
+1000 runs GitHub returns per query. It keeps `NONE FOUND` and says its scope in the `sampled N of M
+runs` line and in the `note:` line. In JSON the `partial` field is true in both cases; the verdict
+tells them apart.
+
+## A workflow filter that matches nothing
+
+`--workflow NAME` (a workflow name, not a file) keeps the runs whose name is exactly `NAME`. If none of
+the listed runs has that name, the verdict is `NOT ENOUGH DATA` and says so, instead of "no rerun".
+Note that `sampled N of M runs` counts the runs of every workflow, not only the named one.
+
 ## Text from the repository
 
 Job names, workflow names and API error messages come from other people. In the text report, in
 `--sources`, in progress lines and in error messages, control characters, terminal escape sequences,
-line breaks and bidirectional overrides are replaced by `?`; `--json` keeps the original value,
-correctly escaped.
+line breaks, NUL, bidirectional marks and overrides, and invisible marks (soft hyphen, Arabic letter
+mark, zero-width space, left-to-right and right-to-left marks, line and paragraph separators, word
+joiner and invisible operators, byte order mark, tag characters) are replaced by `?`; the zero-width
+joiner and non-joiner are kept, since emoji and some scripts need them. `--json` keeps the original
+value, correctly escaped. One function does this for every text output.
 
 ## Evidence
 
@@ -161,57 +193,59 @@ gh lucky-green --from-data ./evidence --sources
 
 ## Examples
 
-Real output on a public repository (`cli/cli`, a run that needed three attempts to release):
+Real output on a public repository (`cli/cli`, a run that needed three attempts to release), read on 2026-12-19. The numbers move with the repository, so they are dated; the three examples were run the same day:
 
 ```
 $ gh lucky-green -R cli/cli --days 5
-gh-lucky-green  cli/cli  since 2026-12-13 (5 days)
+gh-lucky-green  cli/cli  since 2026-12-14 (5 days)
 verdict: FLAKY (1 job, 2.9 min lost)
-sampled 975 of 975 runs; 8 reran (attempt > 1), 8 inspected; requests: 28
-green only after a rerun: 1 of 8 inspected
+sampled 1000 of 1000 runs; 11 reran (attempt > 1), 11 inspected; requests: 34
+green only after a rerun: 1 of 11 inspected
 
 WORKFLOW        JOB      FLAKES  MIN LOST  LAST SEEN   EXAMPLE
 deployment.yml  release  1       2.9       2026-12-16  https://github.com/cli/cli/actions/runs/49898843460/attempts/1
   evidence  deployment.yml release  run 49898843460: attempt 1 failure -> attempt 2 failure -> attempt 3 success  [GET repos/cli/cli/actions/runs/49898843460/attempts/1..3/jobs]
-sources: 28 API calls (list them with --sources, save the raw responses with --keep DIR)
+sources: 34 API calls (list them with --sources, save the raw responses with --keep DIR)
 ```
 
-The 28 requests behind it are listed by `--sources` (the first of them: `GET rate_limit`, then the
-run list pages 1 to 10 and the job reads of the 8 rerun runs).
+The 34 requests behind it are listed by `--sources` (the first of them: `GET rate_limit`, then the
+run list pages 1 to 10 and the job reads of the 11 rerun runs).
 
-Restrict to one workflow and show the sources (real output, same repository; 5 requests instead of 28):
+Restrict to one workflow and show the sources (real output, same repository and day; 5 requests instead of 34):
 
 ```
 $ gh lucky-green -R cli/cli --days 14 --workflow deployment.yml --sources
-gh-lucky-green  cli/cli  since 2026-12-04 (14 days)  workflow=deployment.yml
+gh-lucky-green  cli/cli  since 2026-12-05 (14 days)  workflow=deployment.yml
 verdict: FLAKY (1 job, 2.9 min lost)
-sampled 3 of 3 runs; 1 reran (attempt > 1), 1 inspected; requests: 5
+sampled 2 of 2 runs; 1 reran (attempt > 1), 1 inspected; requests: 5
 green only after a rerun: 1 of 1 inspected
 
 WORKFLOW        JOB      FLAKES  MIN LOST  LAST SEEN   EXAMPLE
 deployment.yml  release  1       2.9       2026-12-16  https://github.com/cli/cli/actions/runs/49898843460/attempts/1
   evidence  deployment.yml release  run 49898843460: attempt 1 failure -> attempt 2 failure -> attempt 3 success  [GET repos/cli/cli/actions/runs/49898843460/attempts/1..3/jobs]
   source    GET rate_limit -> 200
-  source    GET repos/cli/cli/actions/workflows/deployment.yml/runs?created=%3E%3D2026-12-04&per_page=100&page=1 -> 200
+  source    GET repos/cli/cli/actions/workflows/deployment.yml/runs?created=%3E%3D2026-12-05&per_page=100&page=1 -> 200
   source    GET repos/cli/cli/actions/runs/49898843460/attempts/1/jobs?per_page=100 -> 200
   source    GET repos/cli/cli/actions/runs/49898843460/attempts/2/jobs?per_page=100 -> 200
   source    GET repos/cli/cli/actions/runs/49898843460/attempts/3/jobs?per_page=100 -> 200
 ```
 
-Cap the budget and read JSON (real output, trimmed). When the cap cuts the sample, the output says
-so instead of pretending to be complete:
+Cap the budget (real output, same repository and day, trimmed). When the cap stops the read before
+every rerun run was read and nothing was found, the tool does not say "none found":
 
 ```
-$ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
-{
-  "flaky": [ { "job": "release", "workflow": "deployment.yml", "flakes": 1, "minutes_lost": 2.9, ... } ],
-  "partial": true,
-  "partial_reason": "request budget of 12 reached; raise --max-requests for a fuller picture",
-  "requests": 12,
-  "runs": { "total": 958, "listed": 400, "rerun": 4, "inspected": 3, ... },
-  ...
-}
+$ gh lucky-green -R cli/cli --days 5 --max-requests 12
+gh-lucky-green  cli/cli  since 2026-12-14 (5 days)
+verdict: NOT ENOUGH DATA (read incomplete: 1 of 4 rerun runs not read (the request budget of 12 was reached); raise --max-requests)
+sampled 400 of 1000 runs; 4 reran (attempt > 1), 3 inspected; requests: 11
+green only after a rerun: 0 of 3 inspected
+note: partial sample, request budget of 12 reached; raise --max-requests for a fuller picture
+  basis     inspected 3 of 4 rerun run(s) and found no flake, but the read stopped early: a flake may be in what was not read, nothing to conclude from
 ```
+
+With `--json` the same run gives `"verdict": "NOT_ENOUGH_DATA"`, `"partial": true` and the reason in
+`abstain_reason`. With `--max-requests 30` the same repository gives `FLAKY` (`release`, 1 flake) and
+exit code `1`, still with `"partial": true`: a flake that was found stays found.
 
 ## What it reads, sends and stores
 
@@ -234,7 +268,8 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
   jobs of an attempt (and the extra pages of 30 described under Limits when GitHub answers a 5xx).
 - The header always says what was looked at: `sampled N of M runs`, how many reran, how many were
   inspected. A partial sample is flagged with a `note:` line (and `"partial": true` in JSON). That
-  includes reruns that could not be read and runs the budget left half read (those are not judged).
+  includes reruns that could not be read and runs the budget left half read (those are not judged;
+  with no flake found, that makes the verdict `NOT ENOUGH DATA`).
 - Reading the attempts is the slow part, not listing. Measured on `go-webgpu/goffi` (2 days, 17 rerun
   runs, matrices of 65 to 71 jobs): one page of 100 runs listed in about 1 s, then about 5 s per
   attempt read (responses of about 175 KB), and about 12 s lost each time GitHub answered a 502 on a
@@ -256,7 +291,9 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
   `--max-requests` and has its `source` line; a run whose attempts the budget could not finish is
   reported as partly read and not judged.
 - Minutes lost are the wall-clock duration of the failed attempts (start to completion), not billed minutes.
-- A window with zero flakes found in a partial sample does not prove there are none.
+- `NONE FOUND` is a statement about the runs that were read and nothing else: a sample bounded by `--days`,
+  `--workflow` or the 1000-run limit says so in its header and note, and does not prove there are no flakes outside it.
+  Reads that were cut short are not `NONE FOUND` at all (see "An incomplete read is not NONE FOUND").
 
 ## Tests
 

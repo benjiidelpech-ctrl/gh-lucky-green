@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NONE FOUND
+sampled 200 of 2500+ runs; 1 reran (attempt > 1), 1 inspected; requests: 5
+green only after a rerun: 0 of 1 inspected
+note: partial sample, GitHub returns at most 1000 runs per query; narrow with --days or --workflow
+  basis     inspected 1 rerun run(s) (5000): in none did a job fail at one attempt and pass at its last attempt
+sources: 5 API calls (list them with --sources, save the raw responses with --keep DIR)

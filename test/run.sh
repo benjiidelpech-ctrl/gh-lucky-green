@@ -165,6 +165,31 @@ bad_dir=$(./gh-lucky-green --from-data $'/nonexistent\033[2J\nfake: x' 2>&1)
 case "$bad_dir" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) bad=1 ;; *) bad=0 ;; esac
 [ "$bad" = 0 ] && [ "${bad_dir#*cannot read a saved run in}" != "$bad_dir" ]; check "control:no_control_byte_in_die" $?
 
+# NUL and invisible marks (soft hyphen, zero-width space, left-to-right and right-to-left marks,
+# byte order mark, tag characters) also become "?" in the text report; the check is on raw bytes
+# because a shell variable cannot hold a NUL.
+iv=$(mktemp)
+for extra in "" "--sources"; do
+  # shellcheck disable=SC2086
+  env FAKE_GH_DIR="$PWD/test/cases/invisible_chars" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R o/r $extra >"$iv" 2>&1
+  nul=$(LC_ALL=C tr -cd '\000' <"$iv" | wc -c | tr -d ' ')
+  inv=0
+  for pat in $'\xc2\xad' $'\xd8\x9c' $'\xe2\x80\x8b' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xef\xbb\xbf' $'\xf3\xa0\x81\x81' $'\xc2\x9b'; do
+    LC_ALL=C grep -qF "$pat" "$iv" && inv=1
+  done
+  [ "$nul" = 0 ] && [ "$inv" = 0 ]; check "control:no_nul_no_invisible${extra:+_sources}" $?
+done
+rm -f "$iv"
+# Replay of a saved run whose repository name and paths carry an escape sequence: --sources is clean too.
+fd=$(mktemp -d)
+env FAKE_GH_DIR="$PWD/test/cases/control_chars" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R o/r --keep "$fd" >/dev/null 2>&1
+sed "s#^repo=o/r#repo=o/r"$'\033[2J'"#" "$fd/meta" >"$fd/meta.new" && mv "$fd/meta.new" "$fd/meta"
+sed "s#repos/o/r/#repos/o/r"$'\033[2J'"/#" "$fd/calls.tsv" >"$fd/calls.new" && mv "$fd/calls.new" "$fd/calls.tsv"
+fr=$(./gh-lucky-green --from-data "$fd" --sources 2>&1)
+case "$fr" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) bad=1 ;; *) bad=0 ;; esac
+[ "$bad" = 0 ] && [ "${fr#*  source    GET repos/o/r?[2J/actions/runs}" != "$fr" ]; check "control:no_control_byte_in_replayed_sources" $?
+rm -rf "$fd"
+
 # The same job name twice in one attempt cannot be paired: the answer must not depend on the order of the ids.
 hp="env FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000"
 h1=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_only" ./gh-lucky-green -R o/r 2>&1); h1rc=$?

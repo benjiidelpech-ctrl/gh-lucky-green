@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NOT ENOUGH DATA (read incomplete: 1 of 2 rerun runs not read (1 could not be read after an API error); run it again)
+sampled 2 of 2 runs; 2 reran (attempt > 1), 1 inspected; requests: 5
+green only after a rerun: 0 of 1 inspected
+note: partial sample, 1 rerun run skipped, its jobs could not be read
+  basis     inspected 1 of 2 rerun run(s) and found no flake, but the read stopped early: a flake may be in what was not read, nothing to conclude from
+sources: 5 API calls (list them with --sources, save the raw responses with --keep DIR)

@@ -1,0 +1,6 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)  workflow=Build
+verdict: NOT ENOUGH DATA (no run of a workflow named "Build" among the 2 runs listed; give the name as GitHub shows it, or a file name such as ci.yml)
+sampled 2 of 2 runs; 0 reran (attempt > 1), 0 inspected; requests: 2
+green only after a rerun: 0 of 0 inspected
+  basis     2 run(s) listed, none belongs to a workflow named as asked: the filter matches nothing, so this says nothing about that workflow
+sources: 2 API calls (list them with --sources, save the raw responses with --keep DIR)
