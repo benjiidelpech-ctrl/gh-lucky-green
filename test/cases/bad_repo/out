@@ -1,1 +1,1 @@
-gh-lucky-green: repository must be owner/repo, got: justaname
+gh-lucky-green: repository must be owner/repo (or an https://github.com/owner/repo address), got: justaname

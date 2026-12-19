@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NOT ENOUGH DATA (1 of 1 inspected rerun runs is still in progress, its jobs can still change; run it again once it has finished)
+sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 0 of 1 inspected
+note: partial sample, 1 rerun run still in progress when read
+  basis     inspected 1 rerun run(s) and found no flake, but some were still in progress: a job that is still going can fail or pass later, nothing to conclude from
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

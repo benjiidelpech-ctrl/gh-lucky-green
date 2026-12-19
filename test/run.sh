@@ -199,6 +199,87 @@ j1=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_only" ./gh-lucky-green -R o/r --js
 j2=$($hp FAKE_GH_DIR="$PWD/test/cases/homonym_reversed" ./gh-lucky-green -R o/r --json 2>&1)
 [ "$j1" = "$j2" ]; check "homonym:order_independent_json" $?
 
+# Invisible word joiner and invisible math operators (U+2060 to U+2064) are neutralised too.
+iw=$(mktemp)
+env FAKE_GH_DIR="$PWD/test/extra/invisible_2060" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R o/r >"$iw" 2>&1
+inv=0
+for pat in $'\xe2\x81\xa0' $'\xe2\x81\xa1' $'\xe2\x81\xa2' $'\xe2\x81\xa3' $'\xe2\x81\xa4'; do
+  LC_ALL=C grep -qF "$pat" "$iw" && inv=1
+done
+[ "$inv" = 0 ] && [ -s "$iw" ]; check "control:no_u2060_to_u2064" $?
+rm -f "$iw"
+
+# The abstention text repeats the --workflow name: an escape sequence or a newline in it must not reach the terminal.
+wn=$(env FAKE_GH_DIR="$PWD/test/cases/workflow_no_match" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R o/r --workflow $'B\033[2J\nfake: x' 2>&1); wn_rc=$?
+case "$wn" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) bad=1 ;; *) bad=0 ;; esac
+[ "$bad" = 0 ] && [ "$wn_rc" = 3 ] && [ "${wn#*verdict: NOT ENOUGH DATA (no run of a workflow named \"B?[2J}" != "$wn" ]; check "control:no_control_byte_in_abstention_text" $?
+
+# --- the repository given with -R ------------------------------------------------------------
+# The same repository, written the way it is pasted from a browser or from the "Code" button, gives
+# the same answer as o/r. Nothing but github.com is read, and a refused value makes no call.
+ref_out=$(env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R o/r 2>&1); ref_rc=$?
+addr_ok() { # addr_ok LABEL VALUE : same output and code as -R o/r
+  local a_out a_rc
+  a_out=$(env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R "$2" 2>&1); a_rc=$?
+  [ "$a_rc" = "$ref_rc" ] && [ "$a_out" = "$ref_out" ]; check "address:ok:$1" $?
+}
+addr_bad() { # addr_bad LABEL VALUE : refused with 64, one line, no API call
+  local a_out a_rc a_log
+  a_log=$(mktemp)
+  a_out=$(env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG="$a_log" LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R "$2" 2>&1); a_rc=$?
+  [ "$a_rc" = 64 ] && [ ! -s "$a_log" ] && [ "$(printf '%s\n' "$a_out" | wc -l | tr -d ' ')" = 1 ] &&
+    case "$a_out" in *[$'\001'-$'\010'$'\013'-$'\037'$'\177']*) false ;; *) true ;; esac; check "address:refused:$1" $?
+  rm -f "$a_log"
+}
+addr_ok https "https://github.com/o/r"
+addr_ok https_slash "https://github.com/o/r/"
+addr_ok https_git "https://github.com/o/r.git"
+addr_ok http "http://github.com/o/r"
+addr_ok www "https://www.github.com/o/r"
+addr_ok upper_host "https://GitHub.com/o/r"
+addr_ok no_scheme "github.com/o/r"
+addr_ok query "https://github.com/o/r?tab=readme-ov-file"
+addr_ok fragment "https://github.com/o/r#readme"
+addr_ok subpath "https://github.com/o/r/actions/runs/1"
+addr_ok ssh "git@github.com:o/r.git"
+addr_ok ssh_plain "git@github.com:o/r"
+addr_bad other_host "https://gitlab.com/o/r"
+addr_bad host_suffix "https://github.com.evil.example/o/r"
+addr_bad userinfo "https://user@github.com/o/r"
+addr_bad port "https://github.com:8443/o/r"
+addr_bad ssh_other "git@gitlab.com:o/r.git"
+addr_bad dotdot "o/.."
+addr_bad dot "o/."
+addr_bad dotdot_https "https://github.com/o/.."
+addr_bad no_name "o/"
+addr_bad no_owner "/r"
+addr_bad one_word "justaname"
+addr_bad extra_segment "o/r/x"
+addr_bad space "o/r x"
+addr_bad newline $'o/r\nx'
+addr_bad escape $'o/r\033[2J'
+addr_bad empty ""
+# An owner with an underscore and a repository with dots are accepted (the fake gh has no such repository: what matters is that the call is made, for that path).
+us_log=$(mktemp)
+env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG="$us_log" ./gh-lucky-green -R "my_org/some.repo-x" >/dev/null 2>&1; us_rc=$?
+[ "$us_rc" != 64 ] && grep -q 'repos/my_org/some.repo-x/actions/runs' "$us_log"; check "address:ok:underscore_owner" $?
+rm -f "$us_log"
+# --repo=VALUE follows the same rule
+rp=$(env FAKE_GH_DIR="$PWD/test/cases/flaky" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green --repo=https://github.com/o/r 2>&1); rp_rc=$?
+[ "$rp" = "$ref_out" ] && [ "$rp_rc" = "$ref_rc" ]; check "address:ok:long_option" $?
+# -R "" is refused: it never falls back to the origin remote of the current directory.
+er=$(FAKE_GH_DIR=/nonexistent ./gh-lucky-green -R "" 2>&1); er_rc=$?
+[ "$er_rc" = 64 ] && [ "${er#*-R needs}" != "$er" ]; check "address:empty_is_not_the_default" $?
+# GH_HOST other than github.com with a github.com address: refused
+gh_=$(GH_HOST=ghe.example.com FAKE_GH_DIR=/nonexistent ./gh-lucky-green -R https://github.com/o/r 2>&1); gh_rc=$?
+[ "$gh_rc" = 64 ]; check "address:refused:gh_host" $?
+
+# --- no jq: a clear message before anything else is read ---------------------------------------
+nj=$(PATH=/nonexistent /bin/bash ./gh-lucky-green -R o/r 2>&1); nj_rc=$?
+[ "$nj_rc" = 2 ] && [ "$nj" = "gh-lucky-green: jq is required but was not found in PATH (https://jqlang.org/download/)" ]; check "jq:missing_is_said_first" $?
+nj=$(PATH=/nonexistent /bin/bash ./gh-lucky-green --from-data /x 2>&1); nj_rc=$?
+[ "$nj_rc" = 2 ] && [ "${nj#*jq is required}" != "$nj" ]; check "jq:missing_is_said_first_replay" $?
+
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no test case found" >&2
   exit 2

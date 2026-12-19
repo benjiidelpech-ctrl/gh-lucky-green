@@ -10,7 +10,7 @@
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.9"
+VERSION="0.1.10"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -33,7 +33,10 @@ NONE FOUND. Every report gives the number of API calls it rests on (--sources li
 "source" lines) and, for each flaky job, the run, the attempts and their conclusions ("evidence" lines).
 
 Options:
-  -R, --repo owner/repo   repository (default: current directory's repository)
+  -R, --repo owner/repo   repository (default: current directory's repository); an address
+                          pasted from the browser or the "Code" button is accepted too
+                          (https://github.com/owner/repo, git@github.com:owner/repo.git);
+                          only github.com is read, and an empty value is refused
       --days N            runs created since the start (UTC) of the day N days ago, so the window
                           is between N and N+1 days long (default 14); the report prints the date
       --workflow W        only this workflow: a name ("CI") or a file ("ci.yml")
@@ -50,7 +53,7 @@ Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
             3 not enough data to say (no rerun run inspected, a read cut short by an error, the
             request budget or the rate limit with no flake found, a workflow filter that matches
             nothing, or a job name repeated within an attempt and no other flake found),
-            64 invalid option value.
+            64 invalid option value (also a repository that is not owner/repo or a github.com address).
 
 Text from the repository (job and workflow names, error messages) is shown with control
 characters, NUL, terminal escape sequences and invisible marks replaced by "?"; --json keeps the
@@ -83,6 +86,7 @@ sources=0
 keep=""
 from_data=""
 opts_given=0
+repo_given=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -92,8 +96,8 @@ while [ $# -gt 0 ]; do
     --sources) sources=1 ;;
     -R | --repo)
       [ $# -ge 2 ] || die "$1 needs a value"
-      repo="$2"; opts_given=1; shift ;;
-    --repo=*) repo="${1#--repo=}"; opts_given=1 ;;
+      repo="$2"; repo_given=1; opts_given=1; shift ;;
+    --repo=*) repo="${1#--repo=}"; repo_given=1; opts_given=1 ;;
     --days)
       [ $# -ge 2 ] || die "--days needs a value"
       days="$2"; opts_given=1; shift ;;
@@ -118,6 +122,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# jq reads every API answer and builds every report: say at once that it is missing.
+if ! command -v jq >/dev/null 2>&1; then
+  echo "$NAME: jq is required but was not found in PATH (https://jqlang.org/download/)" >&2
+  exit 2
+fi
+
 if [ -n "$from_data" ]; then
   [ -z "$keep" ] || die "--from-data and --keep cannot be combined"
   [ "$opts_given" -eq 0 ] || die "--from-data replays the options it was saved with; only --json and --sources can be added"
@@ -136,6 +146,66 @@ if [ -n "$from_data" ]; then
   case "$MAX_PAGES" in '' | *[!0-9]*) die "$from_data/meta has an invalid page limit" ;; esac
 fi
 
+usage_err() {
+  echo "$NAME: $*" >&2
+  exit 64
+}
+clean() { clean_str "$(cat)"; }
+
+# parse_repo_spec TEXT [ssh] : the repository as written by a person, or pasted from the browser
+# or the "Code" button. Accepted: owner/repo, github.com/owner/repo, http(s)://[www.]github.com/
+# owner/repo[.git][/...][?query][#fragment], and with -R only git@github.com:owner/repo[.git]. The tool
+# never reads another host, and never reads github.com in its place: another host, a port or
+# credentials in the address are refused. The pieces are checked: an owner, a repository name,
+# nothing else. Sets u_owner, u_name and u_tail (the path after the repository name).
+parse_repo_spec() { # $1 = text, $2 = "ssh" for -R (the git@github.com:owner/repo form is accepted)
+  local s="$1" host="" first lower ssh
+  u_tail=""; ssh=0
+  # a control character (a newline included) is refused before anything is split: `read` would
+  # keep only the first line and drop the rest without a word
+  case "$s" in *[[:cntrl:]]*) usage_err "repository must be owner/repo (or an https://github.com/owner/repo address), got a value with a control character: $(printf '%s' "$s" | tr '[:cntrl:]' '?' | head -c 300)" ;; esac
+  s="${s%%[?#]*}"
+  lower=$(printf '%s' "$s" | tr 'A-Z' 'a-z')
+  case "$s" in
+    git@github.com:*)
+      # the SSH form of the "Code" button, for -R only: exactly git@github.com:owner/repo[.git]
+      [ "${2:-}" = ssh ] || usage_err "host git@github.com is only accepted with -R: $(printf '%s' "$1" | clean)"
+      s="${s#git@github.com:}"; host="github.com"; ssh=1 ;;
+  esac
+  case "$lower" in
+    git@github.com:*) ;;
+    http://* | https://*)
+      s="${s#*://}"; host="${s%%/*}"
+      case "$s" in */*) s="${s#*/}" ;; *) s="" ;; esac ;;
+    *)
+      first="${s%%/*}"
+      case "$first" in
+        *.* | *:* | *@*)
+          host="$first"
+          case "$s" in */*) s="${s#*/}" ;; *) s="" ;; esac ;;
+      esac ;;
+  esac
+  if [ -n "$host" ]; then
+    case "$(printf '%s' "$host" | tr 'A-Z' 'a-z')" in
+      github.com | www.github.com) ;;
+      *) usage_err "host $host is not supported, only github.com is read: $(printf '%s' "$1" | clean)" ;;
+    esac
+    case "${GH_HOST:-github.com}" in
+      github.com) ;;
+      *) usage_err "GH_HOST is $(printf '%s' "$GH_HOST" | clean), but the address is on github.com: unset GH_HOST" ;;
+    esac
+  fi
+  IFS=/ read -r u_owner u_name u_tail <<EOF
+$s
+EOF
+  u_name="${u_name%.git}"
+  case "$u_owner" in '' | *[!A-Za-z0-9_-]*) usage_err "repository must be owner/repo (or an https://github.com/owner/repo address), got: $(printf '%s' "$1" | clean)" ;; esac
+  case "$u_name" in '' | . | .. | *[!A-Za-z0-9._-]*) usage_err "repository must be owner/repo (or an https://github.com/owner/repo address), got: $(printf '%s' "$1" | clean)" ;; esac
+  if { [ -z "$host" ] || [ "$ssh" = 1 ]; } && [ -n "$u_tail" ]; then
+    usage_err "repository must be owner/repo (or an https://github.com/owner/repo address), got: $(printf '%s' "$1" | clean)"
+  fi
+}
+
 bounded() { # bounded NAME VALUE MIN MAX
   case "$2" in '' | *[!0-9]*) ;; *) [ "${#2}" -le 6 ] && [ "$2" -ge "$3" ] && [ "$2" -le "$4" ] && return 0 ;; esac
   echo "$NAME: $1 must be between $3 and $4, got: $(clean_str "$2")" >&2
@@ -147,6 +217,10 @@ bounded --max-requests "$max_requests" 1 5000
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/lucky-green.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
+# -R "" is a mistake, not "use the current directory": it is refused (the default is no -R at all).
+if [ "$repo_given" -eq 1 ] && [ -z "$repo" ]; then
+  usage_err "-R needs owner/repo (or an https://github.com/owner/repo address), got an empty value; leave -R out to use the current directory's repository"
+fi
 if [ -z "$repo" ] && [ -z "$from_data" ]; then
   # Read the origin remote of the current directory: no API request is made for this.
   url=$(git remote get-url origin 2>/dev/null) ||
@@ -159,10 +233,12 @@ if [ -z "$repo" ] && [ -z "$from_data" ]; then
     *) die "cannot determine the repository (remote origin is not a github.com URL: $url); use -R owner/repo" ;;
   esac
 fi
-case "$repo" in
-  */*) ;;
-  *) die "repository must be owner/repo, got: $repo" ;;
-esac
+if [ -z "$from_data" ]; then
+  if [ "$repo_given" -eq 1 ]; then parse_repo_spec "$repo" ssh; else parse_repo_spec "$repo"; fi
+  repo="$u_owner/$u_name"
+else
+  case "$repo" in */*) ;; *) die "repository must be owner/repo, got: $repo" ;; esac
+fi
 
 # Workflow filter: a file name goes to the workflow endpoint, anything else is
 # matched against the workflow name on the runs read.
@@ -317,6 +393,11 @@ while :; do
   if [ "$total" -ge 2500 ]; then total_lb=true; fi
   fetched=$((fetched + n))
   progress "listed $fetched of $total runs (page $page)"
+  # An empty page while GitHub counts more runs than were listed: the list is cut, not finished.
+  if [ "$n" -eq 0 ] && [ "$fetched" -lt "$total" ]; then
+    partial_reason="GitHub returned an empty page after $fetched of $total runs; run it again"
+    break
+  fi
   if [ "$n" -lt 100 ] || [ "$fetched" -ge "$total" ]; then
     break
   fi
@@ -413,6 +494,7 @@ analyse='
 inspected=0
 : >"$tmp/inspected.ids"
 green_after=0
+running=0   # inspected rerun runs with no conclusion yet: still in progress, their jobs can still change
 while IFS= read -r run; do
   [ -n "$run" ] || continue
   id=$(jq -r .id <<<"$run")
@@ -449,6 +531,7 @@ while IFS= read -r run; do
   res=$(jq -sc --argjson id "$id" --argjson att "$att" --argjson wf "$(jq -c '(.path // "" | split("/") | last) as $b | if $b == "" then .name else $b end' <<<"$run")" --argjson url "$(jq -c .html_url <<<"$run")" \
     --arg concl "$(jq -r '.conclusion // ""' <<<"$run")" "$analyse" "$tmp/run.jsonl")
   inspected=$((inspected + 1))
+  [ -n "$(jq -r '.conclusion // ""' <<<"$run")" ] || running=$((running + 1))
   echo "$id" >>"$tmp/inspected.ids"
   [ "$(jq -r .gar <<<"$res")" = true ] && green_after=$((green_after + 1))
   jq -c '.flakes[]' <<<"$res" >>"$tmp/flakes.jsonl"
@@ -519,6 +602,11 @@ if [ "$skipped" -eq 1 ]; then
 elif [ "$skipped" -gt 1 ]; then
   reason_text="${reason_text:+$reason_text; }$skipped rerun runs skipped, their jobs could not be read"
 fi
+if [ "$running" -eq 1 ]; then
+  reason_text="${reason_text:+$reason_text; }1 rerun run still in progress when read"
+elif [ "$running" -gt 1 ]; then
+  reason_text="${reason_text:+$reason_text; }$running rerun runs still in progress when read"
+fi
 if [ "$partly_read" -eq 1 ]; then
   reason_text="${reason_text:+$reason_text; }1 rerun run only partly read (request budget reached), not judged"
 fi
@@ -530,7 +618,7 @@ ids_txt=$(jq -Rsr 'split("\n") | map(select(length > 0)) | (.[0:10] | join(", ")
 unread=$((reran - inspected))
 [ "$unread" -ge 0 ] || unread=0
 cut_short=0
-case "$partial_reason" in budget | "GitHub rate limit"*) cut_short=1 ;; esac
+case "$partial_reason" in budget | "GitHub rate limit"* | "GitHub returned an empty page"*) cut_short=1 ;; esac
 
 # Verdict: with no rerun run inspected the tool cannot say anything, so it abstains.
 abstain=""
@@ -548,6 +636,7 @@ elif [ "$njobs" -eq 0 ] && { [ "$unread" -gt 0 ] || [ "$cut_short" -eq 1 ]; }; t
   [ "$skipped" -gt 0 ] && why="${why:+$why, }$skipped could not be read after an API error"
   { [ "$partly_read" -gt 0 ] || [ "$partial_reason" = budget ]; } && why="${why:+$why, }the request budget of $budget was reached"
   case "$partial_reason" in "GitHub rate limit"*) why="${why:+$why, }GitHub rate limit hit" ;; esac
+  case "$partial_reason" in "GitHub returned an empty page"*) why="${why:+$why, }GitHub returned an empty page after $fetched of $total runs" ;; esac
   todo="run it again"
   case "$partial_reason" in
     budget) if [ "$rate_bound" -eq 1 ]; then todo="wait for the rate limit reset at $reset and run it again"; else todo="raise --max-requests"; fi ;;
@@ -557,6 +646,13 @@ elif [ "$njobs" -eq 0 ] && { [ "$unread" -gt 0 ] || [ "$cut_short" -eq 1 ]; }; t
     abstain="read incomplete: $unread of $reran rerun runs not read ($why); $todo"
   else
     abstain="read incomplete: the list of runs stopped early ($why); $todo"
+  fi
+elif [ "$njobs" -eq 0 ] && [ "$running" -gt 0 ]; then
+  # A run that has not finished can still fail or pass in a job: "none found" would be a claim about its future.
+  if [ "$running" -eq 1 ]; then
+    abstain="1 of $inspected inspected rerun runs is still in progress, its jobs can still change; run it again once it has finished"
+  else
+    abstain="$running of $inspected inspected rerun runs are still in progress, their jobs can still change; run it again once they have finished"
   fi
 elif [ "$njobs" -eq 0 ] && [ "$nhom" -gt 0 ]; then
   abstain="same job name more than once in one attempt of $hom_noun $hom_runs, attempts cannot be paired"
@@ -569,6 +665,7 @@ if [ "$njobs" -eq 0 ]; then
       "no run of a workflow named"*) basis="$listed run(s) listed, none belongs to a workflow named as asked: the filter matches nothing, so this says nothing about that workflow" ;;
       "no rerun run in the sample") basis="$listed run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from" ;;
       "read incomplete"*) basis="inspected $inspected of $reran rerun run(s) and found no flake, but the read stopped early: a flake may be in what was not read, nothing to conclude from" ;;
+      *"still in progress"*) basis="inspected $inspected rerun run(s) and found no flake, but some were still in progress: a job that is still going can fail or pass later, nothing to conclude from" ;;
       "same job name"*) basis="inspected $inspected rerun run(s), but in $hom_noun $hom_runs a job name appears more than once in one attempt, so those jobs were left out; no other flake found: nothing to conclude from" ;;
       *) basis="$reran rerun run(s) found but none could be read ($skipped skipped on an API error, the rest not reached): nothing to conclude from" ;;
     esac

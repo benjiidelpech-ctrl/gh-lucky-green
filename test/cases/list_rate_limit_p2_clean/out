@@ -1,0 +1,7 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NOT ENOUGH DATA (read incomplete: the list of runs stopped early (GitHub rate limit hit); wait for the rate limit reset and run it again)
+sampled 100 of 250 runs; 1 reran (attempt > 1), 1 inspected; requests: 5
+green only after a rerun: 0 of 1 inspected
+note: partial sample, GitHub rate limit hit while listing runs; wait for the reset and rerun
+  basis     inspected 1 of 1 rerun run(s) and found no flake, but the read stopped early: a flake may be in what was not read, nothing to conclude from
+sources: 5 API calls (list them with --sources, save the raw responses with --keep DIR)

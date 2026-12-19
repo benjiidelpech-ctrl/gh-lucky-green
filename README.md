@@ -48,9 +48,18 @@ Exit codes: `0` no flaky job found, `1` flaky job(s) found, `2` API or runtime e
 data to say (no rerun run could be inspected, or the read was incomplete and nothing was found, see
 "An incomplete read is not NONE FOUND"; the verdict is `NOT ENOUGH DATA` with the reason, never
 `NONE FOUND`; also when a job name is repeated within an attempt and no other flake is found, see
-"Same job name twice in one attempt"), `64` invalid option value (`--days` must be 1 to 400, `--max-requests` 1 to 5000).
+"Same job name twice in one attempt"), `64` invalid option value (`--days` must be 1 to 400, `--max-requests` 1 to 5000, `-R` an `owner/repo` or a github.com address).
 
 Without `-R`, the repository comes from the `origin` remote of the current directory (a github.com URL).
+
+`-R` takes `owner/repo`, or the address as pasted from the browser or the "Code" button:
+`https://github.com/owner/repo`, `http://`, `www.github.com`, `github.com/owner/repo`, a trailing `.git`
+or `/`, a path after the repository (`/actions/runs/1`), `?tab=readme` or `#readme`, and
+`git@github.com:owner/repo.git`. The answer is the same as for `-R owner/repo`. Only github.com is
+read: another host, a port, credentials in the address, a repository named `.` or `..`, or a value with a
+control character (a newline included) is refused with exit code `64` and no API call. An empty `-R ""`
+is refused too (`64`): it does not fall back to the `origin` remote, leave `-R` out for that. Since 0.1.10
+a repository that is not `owner/repo` exits `64` (it was `2` before).
 
 Progress: reading a repository can take minutes (see Cost). When stderr is a terminal, one line per
 listed page and per rerun run read goes to stderr. `LUCKY_GREEN_PROGRESS=1` forces it (for example
@@ -142,6 +151,13 @@ the work before every rerun run was read, or before every run was listed, then:
 - with no flake: `NOT ENOUGH DATA`, exit code `3` (text and JSON `NOT_ENOUGH_DATA`), and the verdict line
   says how many rerun runs were not read, why, and what to do: run again, or raise `--max-requests`,
   or wait for the rate limit reset.
+
+Two more cases give `NOT ENOUGH DATA` when no flake was found (since 0.1.10): a rerun run that is still
+in progress when it is read (its jobs can still fail or pass; the `note:` line says how many), and a list of
+runs that stopped on an empty page while GitHub counts more runs than were listed. With a flake already
+proved, both only add the `note:` line.
+
+Without `jq` the tool stops at once with exit code `2` and says so.
 
 A sample that is bounded by the question is not an incomplete read: `--days`, `--workflow`, and the
 1000 runs GitHub returns per query. It keeps `NONE FOUND` and says its scope in the `sampled N of M
