@@ -1,0 +1,11 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: NONE FOUND
+sampled 1 of 1 runs; 1 reran (attempt > 1), 1 inspected; requests: 4
+green only after a rerun: 0 of 1 inspected
+  basis     inspected 1 rerun run(s) (50): in none did a job fail at one attempt and pass at its last attempt
+cancelled before a runner started, then green on a rerun: 1 job, 17.0 min waiting (not flakes, not in the verdict: the cause is not known, a person can also cancel a queued job)
+
+WORKFLOW  JOB                   RUNS  MIN WAITING  LAST SEEN   EXAMPLE
+ci.yml    Test - macos (cgo=1)  1     17.0         2026-12-13  https://github.com/o/r/actions/runs/50/attempts/1
+  unstarted evidence  ci.yml Test - macos (cgo=1)  run 50: attempt 1 cancelled (no runner, no step) -> attempt 2 success  [GET repos/o/r/actions/runs/50/attempts/1..2/jobs]
+sources: 4 API calls (list them with --sources, save the raw responses with --keep DIR)

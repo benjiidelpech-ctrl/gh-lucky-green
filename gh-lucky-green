@@ -3,11 +3,14 @@
 # A job is flaky when it fails at attempt k and succeeds at a later attempt of the
 # SAME workflow run (same commit). Reads run history through the GitHub REST API.
 #
+# A second, separate list shows the jobs cancelled before any runner started and green
+# on a rerun. It is never a flake and never changes the verdict or the exit code.
+#
 # Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
 # 3 not enough data to say, 64 invalid option value.
 set -euo pipefail
 
-VERSION="0.1.6"
+VERSION="0.1.7"
 NAME="gh-lucky-green"
 RESERVE=5                       # requests always left unspent on the rate limit
 MAX_PAGES="${LUCKY_GREEN_MAX_PAGES:-10}"   # the runs endpoint exposes at most 1000 results
@@ -21,7 +24,9 @@ Usage: gh lucky-green [-R owner/repo] [--days N] [--workflow NAME|FILE]
 Finds GitHub Actions jobs that failed at one attempt of a workflow run and passed
 at a later attempt of the same run: "green by luck". For each job it reports the
 number of flakes, the minutes lost in the failed attempts, the last occurrence and
-an example run. Every report gives the number of API calls it rests on (--sources lists them,
+an example run. A separate list shows the jobs that were cancelled before any runner
+started and were green at their last attempt, with the time they waited: it is not
+counted as flakes and does not change the verdict or the exit code. Every report gives the number of API calls it rests on (--sources lists them,
 "source" lines) and, for each flaky job, the run, the attempts and their conclusions ("evidence" lines).
 
 Options:
@@ -39,6 +44,9 @@ Options:
 
 Exit codes: 0 no flaky job found, 1 flaky job(s) found, 2 API or runtime error,
             3 not enough data to say (no rerun run inspected), 64 invalid option value.
+
+Progress goes to stderr when it is a terminal (LUCKY_GREEN_PROGRESS=1 forces it, 0 turns it
+off); stdout and --json are the same with or without it.
 EOF
 }
 
@@ -152,6 +160,26 @@ fi
 
 now="${replay_now:-${LUCKY_GREEN_NOW_EPOCH:-$(date +%s)}}"
 since=$(jq -nr --argjson n "$now" --argjson d "$days" '($n - $d * 86400) | strftime("%Y-%m-%d")')
+
+# progress MESSAGE : one line on stderr, only on a terminal (LUCKY_GREEN_PROGRESS=1 forces, 0 mutes).
+# It never touches stdout, so the report and --json are the same with or without it.
+progress() {
+  case "${LUCKY_GREEN_PROGRESS:-}" in
+    1) ;;
+    0) return 0 ;;
+    *) [ -t 2 ] || return 0 ;;
+  esac
+  echo "$NAME: $*" >&2
+}
+
+# table : align tab-separated rows read on stdin, the last column left as it is.
+table() {
+  awk -F'\t' '
+    { for (i = 1; i <= NF; i++) { c[NR, i] = $i; if (i < NF && length($i) > w[i]) w[i] = length($i) } rows = NR; cols = NF }
+    END { for (r = 1; r <= rows; r++) { line = ""
+            for (i = 1; i <= cols; i++) line = line (i < cols ? sprintf("%-" (w[i] + 2) "s", c[r, i]) : c[r, i])
+            print line } }'
+}
 
 # ------------------------------------------------------------------- calls ---
 
@@ -269,6 +297,7 @@ while :; do
   # The runs endpoint stops counting at 2500: a total at that value is a lower bound.
   if [ "$total" -ge 2500 ]; then total_lb=true; fi
   fetched=$((fetched + n))
+  progress "listed $fetched of $total runs (page $page)"
   if [ "$n" -lt 100 ] || [ "$fetched" -ge "$total" ]; then
     break
   fi
@@ -301,7 +330,8 @@ read_attempt() {
     if api "$p" "$tmp/att.json"; then
       before=$have
       total=$(jq -r '.total_count // 0' "$tmp/att.json")
-      jq -c '.jobs[] | {id, name, conclusion, started_at, completed_at}' "$tmp/att.json" >>"$tmp/jobs.jsonl"
+      jq -c '.jobs[] | {id, name, conclusion, started_at, completed_at, created_at,
+        nr: (has("runner_id") and has("steps") and ((.runner_id // 0) == 0) and ((.steps // []) | length == 0))}' "$tmp/att.json" >>"$tmp/jobs.jsonl"
       jq -sc 'unique_by(.id // tojson)[]' "$tmp/jobs.jsonl" >"$tmp/jobs.uniq" && mv "$tmp/jobs.uniq" "$tmp/jobs.jsonl"
       have=$(wc -l <"$tmp/jobs.jsonl" | tr -d ' ')
       [ "$have" -lt "$total" ] || return 0
@@ -324,7 +354,9 @@ analyse='
   def secs: if .started_at and .completed_at
             then ((.completed_at | fromdate) - (.started_at | fromdate)) else 0 end;
   def bad: . == "failure" or . == "timed_out";
-  [.[] | .attempt as $a | .jobs[] | {a: $a, name, c: .conclusion, s: secs, end: .completed_at}] as $js
+  def wait: if .cr and .end then ([((.end | fromdate) - (.cr | fromdate)), 0] | max) else 0 end;
+  [.[] | .attempt as $a | .jobs[] | {a: $a, name, c: .conclusion, s: secs, end: .completed_at,
+     cr: .created_at, nr: (.nr // false)}] as $js
   | {gar: ($concl == "success" and ([$js[] | select(.c | bad)] | length) > 0),
      flakes: [ $js | group_by(.name)[] | . as $j
        | select(($j | max_by(.a) | .c) == "success")
@@ -335,9 +367,21 @@ analyse='
           last: ($f | map(.end) | max),
           url: ($url + "/attempts/" + ($f | map(.a) | min | tostring)),
           run_id: $id, run_url: $url, read_attempts: $att,
-          attempts: [$j | sort_by(.a)[] | {attempt: .a, conclusion: (.c // "unknown")}]} ]}'
+          attempts: [$j | sort_by(.a)[] | {attempt: .a, conclusion: (.c // "unknown")}]} ],
+     unstarted: [ $js | group_by(.name)[] | . as $j
+       | select(($j | max_by(.a) | .c) == "success")
+       | ($j | max_by(.a) | .a) as $last
+       | [$j[] | select(.c == "cancelled" and .nr and .cr != null and .end != null and .a < $last)] as $u
+       | select(($u | length) > 0)
+       | {workflow: $wf, job: $j[0].name, wait: ($u | map(wait) | add),
+          last: ($u | map(.end) | max),
+          url: ($url + "/attempts/" + ($u | map(.a) | min | tostring)),
+          run_id: $id, run_url: $url, read_attempts: $att,
+          attempts: [$j | sort_by(.a)[] | .a as $x | {attempt: .a, conclusion: (.c // "unknown"),
+                     no_runner: ([$u[] | select(.a == $x)] | length > 0)}]} ]}'
 
 : >"$tmp/flakes.jsonl"
+: >"$tmp/unstarted.jsonl"
 inspected=0
 : >"$tmp/inspected.ids"
 green_after=0
@@ -380,6 +424,8 @@ while IFS= read -r run; do
   echo "$id" >>"$tmp/inspected.ids"
   [ "$(jq -r .gar <<<"$res")" = true ] && green_after=$((green_after + 1))
   jq -c '.flakes[]' <<<"$res" >>"$tmp/flakes.jsonl"
+  jq -c '.unstarted[]' <<<"$res" >>"$tmp/unstarted.jsonl"
+  progress "read $inspected of $reran rerun runs (run $id, $att attempts), $used requests used of $budget"
 done <"$tmp/reran.jsonl"
 
 # --------------------------------------------------------------- report ---
@@ -397,6 +443,21 @@ jq -sc --arg repo "$repo" '
          last_seen: (.last[0:10]), example_url, evidence,
          min_txt: ((.secs / 60 * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")})' \
   "$tmp/flakes.jsonl" >"$tmp/agg.json"
+# Jobs cancelled before any runner started, green at their last attempt: kept apart from the flakes.
+jq -sc --arg repo "$repo" '
+  group_by([.workflow, .job])
+  | map({workflow: .[0].workflow, job: .[0].job, runs: length,
+         secs: (map(.wait) | add), last: (map(.last) | max),
+         example_url: (max_by(.last).url),
+         evidence: (sort_by(-.run_id) | map({run_id, run_url, attempts,
+           source: "GET repos/\($repo)/actions/runs/\(.run_id)/attempts/1..\(.read_attempts)/jobs"}))})
+  | sort_by([-.runs, -.secs, .workflow, .job])
+  | map({workflow, job, runs, minutes_waiting: ((.secs / 60 * 10 | round) / 10),
+         last_seen: (.last[0:10]), example_url, evidence,
+         min_txt: ((.secs / 60 * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")})' \
+  "$tmp/unstarted.jsonl" >"$tmp/unst.json"
+nunst=$(jq 'length' "$tmp/unst.json")
+waited=$(jq '[.[].minutes_waiting] | add // 0' "$tmp/unst.json")
 njobs=$(jq 'length' "$tmp/agg.json")
 lost=$(jq '[.[].minutes_lost] | add // 0' "$tmp/agg.json")
 
@@ -460,7 +521,7 @@ if [ "$json" -eq 1 ]; then
     --arg abstain "$abstain" --argjson njobs "$njobs" --argjson calls "$calls" --arg basis "$basis" \
     --slurpfile ids "$tmp/inspected.ids" \
     --rawfile calltsv "$tmp/calls.tsv" \
-    --slurpfile agg "$tmp/agg.json" '
+    --slurpfile agg "$tmp/agg.json" --slurpfile unst "$tmp/unst.json" '
     {repo: $repo, days: $days, since: $since, workflow: (if $wf == "" then null else $wf end),
      max_requests: $max, requests: $calls,
      partial: ($reason != ""), partial_reason: (if $reason == "" then null else $reason end),
@@ -472,7 +533,8 @@ if [ "$json" -eq 1 ]; then
                 | {method: "GET", path: .[0], status: (.[1] | tonumber? // .)})),
      verdict: (if $njobs > 0 then "FLAKY" elif $abstain != "" then "NOT_ENOUGH_DATA" else "NONE_FOUND" end),
      abstain_reason: (if $abstain == "" then null else $abstain end),
-     flaky: ($agg[0] | map(del(.min_txt)))}'
+     flaky: ($agg[0] | map(del(.min_txt))),
+     cancelled_before_runner: ($unst[0] | map(del(.min_txt)))}'
 else
   if [ "$njobs" -gt 0 ]; then
     lost_txt=$(jq -nr --argjson l "$lost" '(($l * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")')
@@ -498,17 +560,28 @@ else
     {
       printf 'WORKFLOW\tJOB\tFLAKES\tMIN LOST\tLAST SEEN\tEXAMPLE\n'
       jq -r '.[] | [.workflow, .job, (.flakes | tostring), .min_txt, .last_seen, .example_url] | @tsv' "$tmp/agg.json"
-    } | awk -F'\t' '
-      { for (i = 1; i <= NF; i++) { c[NR, i] = $i; if (i < NF && length($i) > w[i]) w[i] = length($i) } rows = NR; cols = NF }
-      END { for (r = 1; r <= rows; r++) { line = ""
-              for (i = 1; i <= cols; i++) line = line (i < cols ? sprintf("%-" (w[i] + 2) "s", c[r, i]) : c[r, i])
-              print line } }'
+    } | table
     jq -r '.[] | .workflow as $w | .job as $j | .evidence[]
       | "  evidence  \($w) \($j)  run \(.run_id): "
         + (.attempts | map("attempt \(.attempt) \(.conclusion)") | join(" -> "))
         + "  [\(.source)]"' "$tmp/agg.json"
   fi
   [ -z "$basis" ] || echo "  basis     $basis"
+  if [ "$nunst" -gt 0 ]; then
+    waited_txt=$(jq -nr --argjson l "$waited" '(($l * 10 | round) as $t | "\($t / 10 | floor).\($t % 10)")')
+    noun="jobs"
+    [ "$nunst" -eq 1 ] && noun="job"
+    echo "cancelled before a runner started, then green on a rerun: $nunst $noun, $waited_txt min waiting (not flakes, not in the verdict: the cause is not known, a person can also cancel a queued job)"
+    echo
+    {
+      printf 'WORKFLOW\tJOB\tRUNS\tMIN WAITING\tLAST SEEN\tEXAMPLE\n'
+      jq -r '.[] | [.workflow, .job, (.runs | tostring), .min_txt, .last_seen, .example_url] | @tsv' "$tmp/unst.json"
+    } | table
+    jq -r '.[] | .workflow as $w | .job as $j | .evidence[]
+      | "  unstarted evidence  \($w) \($j)  run \(.run_id): "
+        + (.attempts | map("attempt \(.attempt) \(.conclusion)" + (if .no_runner then " (no runner, no step)" else "" end)) | join(" -> "))
+        + "  [\(.source)]"' "$tmp/unst.json"
+  fi
   if [ "$sources" -eq 1 ]; then
     awk -F'\t' '{ printf "  source    GET %s -> %s\n", $1, $2 }' "$tmp/calls.tsv"
   else

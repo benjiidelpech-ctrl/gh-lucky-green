@@ -1,0 +1,166 @@
+{
+  "abstain_reason": null,
+  "basis": null,
+  "cancelled_before_runner": [
+    {
+      "evidence": [
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "conclusion": "cancelled",
+              "no_runner": true
+            },
+            {
+              "attempt": 2,
+              "conclusion": "success",
+              "no_runner": false
+            }
+          ],
+          "run_id": 40,
+          "run_url": "https://github.com/o/r/actions/runs/40",
+          "source": "GET repos/o/r/actions/runs/40/attempts/1..2/jobs"
+        }
+      ],
+      "example_url": "https://github.com/o/r/actions/runs/40/attempts/1",
+      "job": "Test - macos (cgo=1)",
+      "last_seen": "2026-12-13",
+      "minutes_waiting": 17,
+      "runs": 1,
+      "workflow": "ci.yml"
+    },
+    {
+      "evidence": [
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "conclusion": "cancelled",
+              "no_runner": true
+            },
+            {
+              "attempt": 2,
+              "conclusion": "success",
+              "no_runner": false
+            }
+          ],
+          "run_id": 40,
+          "run_url": "https://github.com/o/r/actions/runs/40",
+          "source": "GET repos/o/r/actions/runs/40/attempts/1..2/jobs"
+        }
+      ],
+      "example_url": "https://github.com/o/r/actions/runs/40/attempts/1",
+      "job": "Test - macos (cgo=0)",
+      "last_seen": "2026-12-13",
+      "minutes_waiting": 16.4,
+      "runs": 1,
+      "workflow": "ci.yml"
+    }
+  ],
+  "days": 14,
+  "flaky": [
+    {
+      "evidence": [
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "conclusion": "failure"
+            },
+            {
+              "attempt": 2,
+              "conclusion": "success"
+            }
+          ],
+          "run_id": 41,
+          "run_url": "https://github.com/o/r/actions/runs/41",
+          "source": "GET repos/o/r/actions/runs/41/attempts/1..2/jobs"
+        }
+      ],
+      "example_url": "https://github.com/o/r/actions/runs/41/attempts/1",
+      "flakes": 1,
+      "job": "failed-no-runner",
+      "last_seen": "2026-12-14",
+      "minutes_lost": 10,
+      "workflow": "ci.yml"
+    },
+    {
+      "evidence": [
+        {
+          "attempts": [
+            {
+              "attempt": 1,
+              "conclusion": "failure"
+            },
+            {
+              "attempt": 2,
+              "conclusion": "success"
+            }
+          ],
+          "run_id": 40,
+          "run_url": "https://github.com/o/r/actions/runs/40",
+          "source": "GET repos/o/r/actions/runs/40/attempts/1..2/jobs"
+        }
+      ],
+      "example_url": "https://github.com/o/r/actions/runs/40/attempts/1",
+      "flakes": 1,
+      "job": "CI Success",
+      "last_seen": "2026-12-13",
+      "minutes_lost": 0.2,
+      "workflow": "ci.yml"
+    }
+  ],
+  "max_requests": 300,
+  "partial": false,
+  "partial_reason": null,
+  "repo": "o/r",
+  "requests": 6,
+  "runs": {
+    "green_after_rerun": 2,
+    "inspected": 2,
+    "inspected_ids": [
+      40,
+      41
+    ],
+    "listed": 2,
+    "rerun": 2,
+    "skipped": 0,
+    "total": 2,
+    "total_is_lower_bound": false
+  },
+  "since": "2026-12-04",
+  "sources": [
+    {
+      "method": "GET",
+      "path": "rate_limit",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs?created=%3E%3D2026-12-04&per_page=100&page=1",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/40/attempts/1/jobs?per_page=100",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/40/attempts/2/jobs?per_page=100",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/41/attempts/1/jobs?per_page=100",
+      "status": 200
+    },
+    {
+      "method": "GET",
+      "path": "repos/o/r/actions/runs/41/attempts/2/jobs?per_page=100",
+      "status": 200
+    }
+  ],
+  "verdict": "FLAKY",
+  "workflow": null
+}

@@ -1,0 +1,18 @@
+gh-lucky-green  o/r  since 2026-12-04 (14 days)
+verdict: FLAKY (2 jobs, 10.2 min lost)
+sampled 2 of 2 runs; 2 reran (attempt > 1), 2 inspected; requests: 6
+green only after a rerun: 2 of 2 inspected
+
+WORKFLOW  JOB               FLAKES  MIN LOST  LAST SEEN   EXAMPLE
+ci.yml    failed-no-runner  1       10.0      2026-12-14  https://github.com/o/r/actions/runs/41/attempts/1
+ci.yml    CI Success        1       0.2       2026-12-13  https://github.com/o/r/actions/runs/40/attempts/1
+  evidence  ci.yml failed-no-runner  run 41: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/41/attempts/1..2/jobs]
+  evidence  ci.yml CI Success  run 40: attempt 1 failure -> attempt 2 success  [GET repos/o/r/actions/runs/40/attempts/1..2/jobs]
+cancelled before a runner started, then green on a rerun: 2 jobs, 33.4 min waiting (not flakes, not in the verdict: the cause is not known, a person can also cancel a queued job)
+
+WORKFLOW  JOB                   RUNS  MIN WAITING  LAST SEEN   EXAMPLE
+ci.yml    Test - macos (cgo=1)  1     17.0         2026-12-13  https://github.com/o/r/actions/runs/40/attempts/1
+ci.yml    Test - macos (cgo=0)  1     16.4         2026-12-13  https://github.com/o/r/actions/runs/40/attempts/1
+  unstarted evidence  ci.yml Test - macos (cgo=1)  run 40: attempt 1 cancelled (no runner, no step) -> attempt 2 success  [GET repos/o/r/actions/runs/40/attempts/1..2/jobs]
+  unstarted evidence  ci.yml Test - macos (cgo=0)  run 40: attempt 1 cancelled (no runner, no step) -> attempt 2 success  [GET repos/o/r/actions/runs/40/attempts/1..2/jobs]
+sources: 6 API calls (list them with --sources, save the raw responses with --keep DIR)

@@ -1,6 +1,7 @@
 {
   "abstain_reason": null,
   "basis": null,
+  "cancelled_before_runner": [],
   "days": 14,
   "flaky": [
     {

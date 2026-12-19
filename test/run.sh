@@ -102,6 +102,39 @@ tamper fallback_502_to_404 "gh-lucky-green: replay data has an extra line after 
 tamper fallback_502_to_200 "gh-lucky-green: replay data inconsistent at call 3: calls.tsv says 200 but 003.json is missing" "$(swap '3s#\t502#\t200#')" jobs_502_then_30
 tamper fallback_drop_page "gh-lucky-green: replay data differs at call 5: saved repos/o/r/actions/runs/11/attempts/2/jobs?per_page=100, needed repos/o/r/actions/runs/11/attempts/1/jobs?per_page=30&page=2" "$(swap '5d'; echo 'rm 005.json; mv 006.json 005.json')" jobs_502_then_30
 
+# Progress goes to stderr only: stdout (text and --json) is the same with it forced on or off,
+# and nothing is printed on stderr unless asked for (here stderr is not a terminal).
+check() { # check NAME CONDITION_RC
+  n=$((n + 1))
+  if [ "$2" -eq 0 ]; then echo "PASS $1"; else failed=$((failed + 1)); echo "FAIL $1"; fi
+}
+for flags in "" "--json"; do
+  base="env FAKE_GH_DIR=$PWD/test/cases/unstarted FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000"
+  # shellcheck disable=SC2086
+  on_out=$($base LUCKY_GREEN_PROGRESS=1 ./gh-lucky-green -R o/r $flags 2>"$PWD/.err.on")
+  # shellcheck disable=SC2086
+  off_out=$($base LUCKY_GREEN_PROGRESS=0 ./gh-lucky-green -R o/r $flags 2>"$PWD/.err.off")
+  # shellcheck disable=SC2086
+  tty_off_out=$($base ./gh-lucky-green -R o/r $flags 2>"$PWD/.err.default")
+  [ "$on_out" = "$off_out" ] && [ "$on_out" = "$tty_off_out" ]; check "progress:stdout_identical${flags:+_json}" $?
+  grep -q '^gh-lucky-green: read 2 of 2 rerun runs' "$PWD/.err.on" && grep -q '^gh-lucky-green: listed 2 of 2 runs' "$PWD/.err.on"; check "progress:lines_on_stderr${flags:+_json}" $?
+  [ ! -s "$PWD/.err.off" ] && [ ! -s "$PWD/.err.default" ]; check "progress:silent_unless_asked${flags:+_json}" $?
+  rm -f "$PWD/.err.on" "$PWD/.err.off" "$PWD/.err.default"
+done
+
+# Saved data from before runner_id, steps and created_at were read (or without them): replayed without
+# error, and the new list stays empty rather than guessing; the flake is still found.
+od=$(mktemp -d)
+env FAKE_GH_DIR="$PWD/test/cases/unstarted" FAKE_GH_LOG=/dev/null LUCKY_GREEN_NOW_EPOCH=1797552000 ./gh-lucky-green -R o/r --keep "$od" >/dev/null 2>&1
+for f in "$od"/[0-9][0-9][0-9].json; do
+  jq 'if .jobs then .jobs |= map(del(.runner_id, .runner_name, .steps, .created_at)) else . end' "$f" >"$f.new" && mv "$f.new" "$f"
+done
+old_out=$(env FAKE_GH_DIR=/nonexistent ./gh-lucky-green --from-data "$od" 2>&1); old_rc=$?
+old_json=$(env FAKE_GH_DIR=/nonexistent ./gh-lucky-green --from-data "$od" --json 2>&1)
+rm -rf "$od"
+[ "$old_rc" = 1 ] && [ "${old_out#*verdict: FLAKY (2 jobs, 10.2 min lost)}" != "$old_out" ] && [ "${old_out#*cancelled before}" = "$old_out" ] &&
+  [ "$(printf '%s' "$old_json" | jq -c '.cancelled_before_runner')" = "[]" ]; check "replay:old_data_without_new_fields" $?
+
 if [ "$n" -eq 0 ]; then
   echo "BLOCKED: no test case found" >&2
   exit 2

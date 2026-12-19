@@ -17,8 +17,8 @@ a plain "sampled N of M runs" note whenever the result is partial, and no local 
 gh extension install benjiidelpech-ctrl/gh-lucky-green
 ```
 
-Requires only the `gh` CLI, authenticated, with read access to the repository. It needs `jq`, which
-comes with most systems and CI images.
+Requires the `gh` CLI, authenticated, with read access to the repository, and `jq` (bash and `jq`
+are the only other things it uses; `jq` comes with most systems and CI images).
 
 ## Usage
 
@@ -44,14 +44,47 @@ data to say (no rerun run could be inspected: the verdict is `NOT ENOUGH DATA` w
 
 Without `-R`, the repository comes from the `origin` remote of the current directory (a github.com URL).
 
+Progress: reading a repository can take minutes (see Cost). When stderr is a terminal, one line per
+listed page and per rerun run read goes to stderr. `LUCKY_GREEN_PROGRESS=1` forces it (for example
+when stderr is redirected), `LUCKY_GREEN_PROGRESS=0` turns it off. stdout and `--json` are the same
+with or without it.
+
 ## What counts as a flake
 
 For one workflow run (one commit), a job is flaky when it ended in `failure` or `timed_out` at some
-attempt and in `success` at a later attempt. Jobs are matched by name. A job that was cancelled or
-skipped, that is still red at its last attempt (only a job that is green at the end counts), or whose name changed between attempts is not counted.
+attempt and in `success` at a later attempt. Jobs are matched by name. A job that was skipped, that is
+still red at its last attempt (only a job that is green at the end counts), or whose name changed
+between attempts is not counted. A job that was `cancelled` is never a flake: see the next section
+for the one case that is reported apart, and what is left out.
 
 "Runs green only after a rerun" counts the inspected runs that finished green although an earlier
 attempt had a failed job.
+
+## Cancelled before a runner started
+
+A second, separate list shows the jobs that, at some attempt of a run, ended `cancelled` without ever
+having had a runner (`runner_id` 0 or null) and without a single step, and that were `success` at
+the last attempt of that run. They are reported as "cancelled before a runner started, then green on
+a rerun", with the time they sat in the queue (job creation to completion, added up over the
+attempts, in `MIN WAITING`).
+
+What this is not:
+
+- It is not a flake and it is not counted with them: not in `FLAKES`, not in `MIN LOST`, not in
+  `green only after a rerun`, not in the verdict, not in the exit code. A report with only such jobs
+  is `NONE FOUND` and exits `0`; the list is information, so that a CI gate on exit code `1` keeps
+  meaning "a job failed and then passed".
+- It does not say why. A job that never got a machine can be waiting for capacity, but a person can
+  also cancel a queued job, and a concurrency group or a workflow cancel can do it too. The tool
+  reads only the job's own fields, so it states what it saw and nothing about the cause.
+- A cancelled job that did start (it has a runner, or at least one step) is not counted anywhere:
+  a person or a timeout may have stopped it while it was running, which says nothing about the queue.
+- A job still red or cancelled at its last attempt, and a job whose data lacks `runner_id`, `steps`
+  or `created_at` (saved data from an older version, for instance), is not counted: the tool does not
+  guess a missing field.
+
+In `--json` the list is `cancelled_before_runner` (always present, `[]` when empty), with `runs`,
+`minutes_waiting`, `last_seen`, `example_url` and `evidence` for each job. Nothing else changed.
 
 ## Evidence
 
@@ -156,7 +189,12 @@ $ gh lucky-green -R cli/cli --days 5 --max-requests 12 --json
 - The header always says what was looked at: `sampled N of M runs`, how many reran, how many were
   inspected. A partial sample is flagged with a `note:` line (and `"partial": true` in JSON). That
   includes reruns that could not be read and runs the budget left half read (those are not judged).
-- Listing is the slow part: GitHub takes a few seconds per page of 100 runs.
+- Reading the attempts is the slow part, not listing. Measured on `go-webgpu/goffi` (2 days, 17 rerun
+  runs, matrices of 65 to 71 jobs): one page of 100 runs listed in about 1 s, then about 5 s per
+  attempt read (responses of about 175 KB), and about 12 s lost each time GitHub answered a 502 on a
+  page of 100 jobs before the fallback to pages of 30. Local `jq` work is a few milliseconds per
+  response. Requests are made one after the other, so a full default window on a repository like
+  that takes several minutes: use `--days`, `--workflow` or `--max-requests` to bound it.
 
 ## Limits
 

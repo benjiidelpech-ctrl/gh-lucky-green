@@ -1,0 +1,69 @@
+{
+  "jobs": [
+    {
+      "id": 1,
+      "name": "Test - macos (cgo=1)",
+      "conclusion": "cancelled",
+      "created_at": "2026-12-13T13:33:38Z",
+      "started_at": "2026-12-13T13:33:38Z",
+      "completed_at": "2026-12-13T13:50:37Z",
+      "run_attempt": 1,
+      "html_url": "https://github.com/o/r/actions/runs/0/job/1",
+      "runner_id": 0,
+      "runner_name": "",
+      "steps": []
+    },
+    {
+      "id": 2,
+      "name": "Test - macos (cgo=0)",
+      "conclusion": "cancelled",
+      "created_at": "2026-12-13T13:33:38Z",
+      "started_at": "2026-12-13T13:33:38Z",
+      "completed_at": "2026-12-13T13:50:00Z",
+      "run_attempt": 1,
+      "html_url": "https://github.com/o/r/actions/runs/0/job/1",
+      "runner_id": null,
+      "runner_name": "",
+      "steps": []
+    },
+    {
+      "id": 3,
+      "name": "build",
+      "conclusion": "success",
+      "created_at": "2026-12-13T13:33:38Z",
+      "started_at": "2026-12-13T13:33:40Z",
+      "completed_at": "2026-12-13T13:35:00Z",
+      "run_attempt": 1,
+      "html_url": "https://github.com/o/r/actions/runs/0/job/1",
+      "runner_id": 9,
+      "runner_name": "GitHub Actions 7",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1,
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "CI Success",
+      "conclusion": "failure",
+      "created_at": "2026-12-13T13:50:38Z",
+      "started_at": "2026-12-13T13:50:38Z",
+      "completed_at": "2026-12-13T13:50:50Z",
+      "run_attempt": 1,
+      "html_url": "https://github.com/o/r/actions/runs/0/job/1",
+      "runner_id": 9,
+      "runner_name": "GitHub Actions 7",
+      "steps": [
+        {
+          "name": "Set up job",
+          "number": 1,
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "total_count": 4
+}

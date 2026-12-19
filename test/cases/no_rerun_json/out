@@ -1,6 +1,7 @@
 {
   "abstain_reason": "no rerun run in the sample",
   "basis": "3 run(s) listed, none was rerun (attempt > 1): a flaky job leaves no trace without a rerun, so nothing to conclude from",
+  "cancelled_before_runner": [],
   "days": 14,
   "flaky": [],
   "max_requests": 300,
